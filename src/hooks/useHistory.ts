@@ -4,6 +4,8 @@ import { dayKey, monthKey, startOfDay } from '../calendar/time'
 import { monthsBetween } from '../calendar/layout'
 
 const REFRESH_MS = 60 * 60 * 1000
+const DAY_CHECK_MS = 60 * 1000
+const RETRY_MS = 30 * 1000
 const EMPTY: DayMap = new Map()
 
 const placeKey = (lat: number, lon: number) => `${lat.toFixed(2)},${lon.toFixed(2)}`
@@ -27,6 +29,18 @@ const writeCache = (key: string, days: DayMap): void => {
   } catch {
     // Quota or private mode: caching only speeds up the next load.
   }
+}
+
+/** Cache the recent window for this place, dropping other places' (~130 KB each). */
+const writeRecentCache = (key: string, days: DayMap): void => {
+  try {
+    Object.keys(localStorage)
+      .filter((k) => k.startsWith('hist:v1:recent:') && k !== key)
+      .forEach((k) => localStorage.removeItem(k))
+  } catch {
+    // Can't enumerate storage; just write ours.
+  }
+  writeCache(key, days)
 }
 
 /** Cache a finished month, evicting the oldest-cached months beyond the cap. */
@@ -55,6 +69,7 @@ export const useHistory = (lat: number, lon: number, from: Date, to: Date): Hist
   const place = placeKey(lat, lon)
   const [store, setStore] = useState<Store>({ place, days: EMPTY, recentReady: false })
   const [error, setError] = useState<string | null>(null)
+  const [retryTick, setRetryTick] = useState(0)
   const requested = useRef(new Set<string>())
 
   // Merge into the store for this place; a store left over from another place is dropped.
@@ -78,7 +93,7 @@ export const useHistory = (lat: number, lon: number, from: Date, to: Date): Hist
       fetchRecentHistory(lat, lon)
         .then((days) => {
           if (cancelled) return
-          writeCache(recentCacheKey(place), days)
+          writeRecentCache(recentCacheKey(place), days)
           mergeRef.current(days, true, true)
           setError(null)
         })
@@ -89,8 +104,13 @@ export const useHistory = (lat: number, lon: number, from: Date, to: Date): Hist
           setError(err.message)
         })
     load()
-    const id = setInterval(load, REFRESH_MS)
-    return () => { cancelled = true; clearInterval(id) }
+    const hourly = setInterval(load, REFRESH_MS)
+    // Also reload as soon as the local date rolls over, so the new day isn't blank for up to an hour.
+    let day = dayKey(new Date())
+    const dayCheck = setInterval(() => {
+      if (dayKey(new Date()) !== day) { day = dayKey(new Date()); load() }
+    }, DAY_CHECK_MS)
+    return () => { cancelled = true; clearInterval(hourly); clearInterval(dayCheck) }
   }, [lat, lon, place])
 
   const days = store.place === place ? store.days : EMPTY
@@ -122,11 +142,13 @@ export const useHistory = (lat: number, lon: number, from: Date, to: Date): Hist
           if (placeRef.current === place) mergeRef.current(month, false)
         })
         .catch((err: Error) => {
-          requested.current.delete(tag) // allow a retry on the next change
-          if (placeRef.current === place) setError(err.message)
+          requested.current.delete(tag)
+          if (placeRef.current !== place) return
+          setError(err.message)
+          setTimeout(() => setRetryTick((t) => t + 1), RETRY_MS) // an idle wall still recovers
         })
     }
-  }, [recentReady, fromKey, toKey, place, lat, lon, days])
+  }, [recentReady, fromKey, toKey, place, lat, lon, days, retryTick])
 
   return { days, error }
 }

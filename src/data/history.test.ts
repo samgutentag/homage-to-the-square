@@ -28,10 +28,23 @@ describe('groupByDay', () => {
     expect(groupByDay(hourly(['2026-12-01'], false)).get('2026-12-01')![0].visM).toBe(CLEAR_VIS_M)
   })
 
-  it('drops days with a missing temperature', () => {
+  it('fills up to two missing hours from their neighbors, and drops days missing more', () => {
     const h = hourly(['2026-12-01', '2026-12-02'])
+    h.temperature_2m[5] = null as unknown as number
     h.temperature_2m[30] = null as unknown as number
-    expect([...groupByDay(h).keys()]).toEqual(['2026-12-01'])
+    h.temperature_2m[31] = null as unknown as number
+    h.temperature_2m[32] = null as unknown as number
+    const days = groupByDay(h)
+    expect([...days.keys()]).toEqual(['2026-12-01'])
+    expect(days.get('2026-12-01')![5].tempC).toBe(4) // copied from the nearer neighbor, 4:00
+  })
+
+  it('re-buckets by the real local hour when the response uses one fixed offset', () => {
+    // A summer day labeled with a winter offset (-8h), as Open-Meteo does from December.
+    const days = groupByDay(hourly(['2025-07-01', '2025-07-02']), -8 * 3600)
+    const at = new Date(Date.parse('2025-07-01T13:00:00Z') + 8 * 3600 * 1000) // label 13:00 → real instant
+    const key = `${at.getFullYear()}-${String(at.getMonth() + 1).padStart(2, '0')}-${String(at.getDate()).padStart(2, '0')}`
+    expect(days.get(key)![at.getHours()].tempC).toBe(13)
   })
 })
 

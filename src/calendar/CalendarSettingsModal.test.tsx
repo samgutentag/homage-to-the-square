@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { CalendarSettingsModal } from './CalendarSettingsModal'
-import { CALENDAR_DEFAULTS, useCalendarSettings, type CalendarSettings } from './useCalendarSettings'
+import { CALENDAR_DEFAULTS, parseSettings, useCalendarSettings, type CalendarSettings } from './useCalendarSettings'
 
 const Harness = () => {
   const [settings, setSettings] = useState<CalendarSettings>(CALENDAR_DEFAULTS)
@@ -49,6 +49,11 @@ describe('useCalendarSettings', () => {
     localStorage.setItem('calendar:v1', JSON.stringify({ playback: true, time: 'timelapse' }))
     const { result } = renderHook(() => useCalendarSettings())
     expect(result.current.settings.time).toBe('timelapse')
+  })
+
+  it('falls back per field on bad saved values', () => {
+    const s = parseSettings({ layout: 'back', cols: 'abc', rows: 0, time: 'nope', place: { name: 'x' }, month: '2019-3', showDates: true })
+    expect(s).toEqual({ ...CALENDAR_DEFAULTS, layout: 'back', showDates: true })
   })
 
   it('persists changes', () => {
