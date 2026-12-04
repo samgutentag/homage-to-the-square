@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Painting } from '../components/Painting'
 import { useClock } from '../hooks/useClock'
 import { useClimateRange } from '../hooks/useClimateRange'
@@ -86,22 +86,23 @@ export const CalendarView = () => {
   // ---- playback ----
   const playbackMax = real.getTime()
   const playbackMin = addDays(startOfDay(real), -PLAYBACK_DAYS).getTime()
+  // Play from the present has nowhere to go, so it starts from the timeline's beginning.
   const togglePlay = useCallback(() => {
-    if (!playing && override == null) setOverride(sim.getTime())
+    if (!playing && (override == null || override >= Date.now() - 60 * 1000)) setOverride(playbackMin)
     setPlaying((p) => !p)
-  }, [playing, override, sim])
+  }, [playing, override, playbackMin])
   // Leaving Replay resets it, so coming back starts paused at the current moment.
   const resetReplay = () => { setPlaying(false); setOverride(null) }
 
+  const overrideRef = useRef(override)
+  useEffect(() => { overrideRef.current = override })
   useEffect(() => {
     if (!playing) return
     const rate = SPEEDS[speed].rate
     const id = setInterval(() => {
-      setOverride((o) => {
-        const next = (o ?? Date.now()) + TICK_MS * rate
-        if (next >= Date.now()) { setPlaying(false); return Date.now() }
-        return next
-      })
+      const now = Date.now()
+      const next = (overrideRef.current ?? now) + TICK_MS * rate
+      if (next >= now) { setPlaying(false); setOverride(now) } else setOverride(next)
     }, TICK_MS)
     return () => clearInterval(id)
   }, [playing, speed])
@@ -111,7 +112,8 @@ export const CalendarView = () => {
     const onKey = (e: KeyboardEvent) => {
       if (modalOpen) return
       const tag = (e.target as HTMLElement | null)?.tagName
-      if (tag === 'INPUT' || tag === 'SELECT') return
+      // Focused controls handle their own keys (Space on a button already clicks it).
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A') return
       if (layout === 'month' && e.key === 'ArrowLeft') shiftMonth(-1)
       if (layout === 'month' && e.key === 'ArrowRight') shiftMonth(1)
       if (playback && e.key === ' ') { e.preventDefault(); togglePlay() }

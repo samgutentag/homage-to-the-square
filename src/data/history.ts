@@ -31,49 +31,69 @@ const RECENT_URL = 'https://api.open-meteo.com/v1/forecast'
 const HISTORICAL_FORECAST_URL = 'https://historical-forecast-api.open-meteo.com/v1/forecast'
 const ARCHIVE_URL = 'https://archive-api.open-meteo.com/v1/archive'
 
+const pad = (n: number) => String(n).padStart(2, '0')
+const localDayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+
+/** Most missing hours a day can have and still be kept (filled from its neighbors). */
+const MAX_GAP_HOURS = 2
+
 /**
- * Split an hourly series into local days, keeping only days with a full 24 hours of
- * temperature. Missing cloud/precip/humidity read as 0/0/50; missing visibility as clear.
+ * Split an hourly series into this browser's local days, index = local hour.
+ *
+ * Open-Meteo labels a whole response with one UTC offset (today's), even for dates on the
+ * other side of a DST change, so a July hour fetched in December reads an hour early. Given
+ * `utcOffsetSeconds`, each label is turned back into a real instant and re-bucketed by
+ * the browser's own clock. A day may miss up to two hours (a range edge, spring-forward);
+ * those are copied from the nearest present hour. Missing cloud/precip/humidity read as
+ * 0/0/50; missing visibility as clear.
  */
-export const groupByDay = (h: HourlyPayload): DayMap => {
-  const byDay = new Map<string, (HourRecord | null)[]>()
+export const groupByDay = (h: HourlyPayload, utcOffsetSeconds?: number): DayMap => {
+  const byDay = new Map<string, (HourRecord | undefined)[]>()
   h.time.forEach((t, i) => {
-    const key = t.slice(0, 10)
-    if (!byDay.has(key)) byDay.set(key, [])
     const tempC = h.temperature_2m[i]
-    byDay.get(key)!.push(tempC == null ? null : {
+    if (tempC == null) return
+    let key = t.slice(0, 10)
+    let hour = Number(t.slice(11, 13))
+    if (utcOffsetSeconds != null) {
+      const at = new Date(Date.parse(`${t}:00Z`) - utcOffsetSeconds * 1000)
+      key = localDayKey(at)
+      hour = at.getHours()
+    }
+    if (!byDay.has(key)) byDay.set(key, Array(24).fill(undefined))
+    byDay.get(key)![hour] = {
       tempC,
       cloud: h.cloud_cover[i] ?? 0,
       precip: h.precipitation[i] ?? 0,
       visM: h.visibility?.[i] ?? CLEAR_VIS_M,
       hum: h.relative_humidity_2m[i] ?? 50,
-    })
+    }
   })
   const out: DayMap = new Map()
-  for (const [key, hours] of byDay) {
-    const day = hours.slice(0, 24)
-    if (day.length === 24 && day.every((r): r is HourRecord => r !== null)) out.set(key, day)
+  for (const [key, slots] of byDay) {
+    const present = slots.flatMap((r, hr) => (r ? [hr] : []))
+    if (present.length < 24 - MAX_GAP_HOURS) continue
+    const nearest = (hr: number) => present.reduce((a, b) => (Math.abs(b - hr) < Math.abs(a - hr) ? b : a))
+    out.set(key, slots.map((r, hr) => r ?? slots[nearest(hr)]!))
   }
   return out
 }
 
-const fetchHourly = async (url: string): Promise<HourlyPayload> => {
+const fetchDays = async (url: string): Promise<DayMap> => {
   const res = await fetch(url)
   if (!res.ok) throw new Error(`history fetch failed: ${res.status} (${new URL(url).host})`)
-  const hourly = (await res.json())?.hourly as HourlyPayload | undefined
+  const json = await res.json()
+  const hourly = json?.hourly as HourlyPayload | undefined
   if (!hourly?.time?.length) throw new Error(`history fetch returned no hours (${new URL(url).host})`)
-  return hourly
+  return groupByDay(hourly, typeof json.utc_offset_seconds === 'number' ? json.utc_offset_seconds : undefined)
 }
 
 const coords = (lat: number, lon: number) => `latitude=${lat}&longitude=${lon}&timezone=auto`
 
 /** The last 92 days plus today, with fog. One call. */
 export const fetchRecentHistory = async (lat: number, lon: number): Promise<DayMap> =>
-  groupByDay(await fetchHourly(
+  fetchDays(
     `${RECENT_URL}?${coords(lat, lon)}&hourly=${HOURLY},visibility&past_days=92&forecast_days=1`,
-  ))
-
-const pad = (n: number) => String(n).padStart(2, '0')
+  )
 
 /**
  * One calendar month (m = 0–11). Archived forecasts (with fog) from 2018 on; the 1940
@@ -88,14 +108,14 @@ export const fetchMonthHistory = async (lat: number, lon: number, y: number, m: 
 
   if (end >= FOG_SINCE) {
     try {
-      const withFog = groupByDay(await fetchHourly(`${HISTORICAL_FORECAST_URL}?${range}&hourly=${HOURLY},visibility`))
+      const withFog = await fetchDays(`${HISTORICAL_FORECAST_URL}?${range}&hourly=${HOURLY},visibility`)
       withFog.forEach((v, k) => out.set(k, v))
     } catch {
       // Fall through to the archive, which covers every month (minus fog).
     }
   }
   if (out.size < daysInMonth) {
-    const archive = groupByDay(await fetchHourly(`${ARCHIVE_URL}?${range}&hourly=${HOURLY}`))
+    const archive = await fetchDays(`${ARCHIVE_URL}?${range}&hourly=${HOURLY}`)
     archive.forEach((v, k) => { if (!out.has(k)) out.set(k, v) })
   }
   return out

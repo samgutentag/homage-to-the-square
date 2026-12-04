@@ -55,7 +55,8 @@ export const CalendarSettingsModal = ({ settings, update, shownMonth, currentMon
 
   const toggleFullscreen = () => {
     const req = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()
-    req.catch(() => { /* the browser refused (e.g. no user gesture); nothing to undo */ })
+    // Older browsers return undefined rather than a promise.
+    Promise.resolve(req).catch(() => { /* the browser refused (e.g. no user gesture); nothing to undo */ })
   }
 
   const days = Math.min(settings.cols * settings.rows, MAX_DAYS_BACK)
