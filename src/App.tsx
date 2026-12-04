@@ -17,6 +17,7 @@ import { PaintingTitle } from './components/HomageTitle'
 import { Explore } from './components/Explore'
 import { SettingsModal } from './components/SettingsModal'
 import type { Environment, TempRange } from './engine/types'
+import { CalendarView } from './calendar/CalendarView'
 
 // Quiet near-neutral gray. Only shown on the rare failure path (weather never loads);
 // the normal path gates the reveal on real data, so this no longer flashes on startup.
@@ -118,6 +119,7 @@ const Stage = () => {
     <SettingsModal
       onClose={() => setSettingsOpen(false)}
       onLearnMode={() => { setMode('about'); setSettingsOpen(false) }}
+      onCalendar={() => { window.location.search = '?view=calendar' }}
       onSelectPlace={(place) => { selectPlace(place); setSettingsOpen(false) }}
     />
   ) : null
@@ -168,6 +170,7 @@ const Stage = () => {
 const App = () => {
   const params = new URLSearchParams(window.location.search)
   const initial = params.get('mode') === 'about' ? 'about' : undefined
+  if (params.get('view') === 'calendar') return <CalendarView />
   return (
     <SettingsProvider>
       <ModeProvider initialMode={initial}>

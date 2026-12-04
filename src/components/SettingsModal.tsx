@@ -1,40 +1,8 @@
 import { useEffect } from 'react'
 import { useSettings } from '../SettingsContext'
 import { CitySearch } from './CitySearch'
+import { Segmented, type Option } from './Segmented'
 import type { ResolvedPlace, ScalingMode } from '../engine/types'
-
-interface Option<T> { label: string; value: T }
-
-function Segmented<T>({ label, options, value, onChange }: {
-  label: string
-  options: Option<T>[]
-  value: T
-  onChange: (v: T) => void
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4">
-      <span className="text-sm text-white/60">{label}</span>
-      <div className="flex gap-1 rounded-full bg-white/5 p-1">
-        {options.map((opt) => {
-          const active = opt.value === value
-          return (
-            <button
-              key={opt.label}
-              type="button"
-              aria-pressed={active}
-              onClick={() => onChange(opt.value)}
-              className={`rounded-full px-3 py-1 text-xs leading-none transition-colors ${
-                active ? 'bg-white/90 text-black' : 'text-white/70 hover:text-white'
-              }`}
-            >
-              {opt.label}
-            </button>
-          )
-        })}
-      </div>
-    </div>
-  )
-}
 
 const SCALING_OPTIONS: Option<ScalingMode>[] = [
   { label: 'Daily', value: 'daily' },
@@ -45,10 +13,11 @@ const SCALING_OPTIONS: Option<ScalingMode>[] = [
 interface SettingsModalProps {
   onClose: () => void
   onLearnMode: () => void
+  onCalendar?: () => void
   onSelectPlace: (place: ResolvedPlace) => void
 }
 
-export const SettingsModal = ({ onClose, onLearnMode, onSelectPlace }: SettingsModalProps) => {
+export const SettingsModal = ({ onClose, onLearnMode, onCalendar, onSelectPlace }: SettingsModalProps) => {
   const { fahrenheit, imperial, lightBg, scalingMode, setFahrenheit, setImperial, setLightBg, setScalingMode } = useSettings()
 
   useEffect(() => {
@@ -116,7 +85,7 @@ export const SettingsModal = ({ onClose, onLearnMode, onSelectPlace }: SettingsM
           “Color by” stretches the temperature→hue scale across the day’s, month’s, or year’s
           local range. Wider color in mild climates.
         </p>
-        <div className="mt-4 border-t border-white/10 pt-3">
+        <div className="mt-4 flex flex-col gap-2.5 border-t border-white/10 pt-3">
           <button
             type="button"
             onClick={onLearnMode}
@@ -125,6 +94,16 @@ export const SettingsModal = ({ onClose, onLearnMode, onSelectPlace }: SettingsM
             <span>Learn mode</span>
             <span className="text-white/40">how the painting reads the weather →</span>
           </button>
+          {onCalendar && (
+            <button
+              type="button"
+              onClick={onCalendar}
+              className="flex w-full items-center justify-between text-xs text-white/70 hover:text-white"
+            >
+              <span>Calendar wall</span>
+              <span className="text-white/40">one painting per day →</span>
+            </button>
+          )}
         </div>
       </div>
     </div>
