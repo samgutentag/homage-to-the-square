@@ -1,154 +1,113 @@
-import { useEffect, useRef, useState } from 'react'
-import { fetchMonthHistory, fetchRecentHistory, type DayHours, type DayMap } from '../data/history'
-import { dayKey, monthKey, startOfDay } from '../calendar/time'
-import { monthsBetween } from '../calendar/layout'
+import { useCallback, useEffect, useState } from 'react'
+import { fetchMonthHistory, fetchRecentHistory, RECENT_DAYS, type DayHours, type DayMap } from '../data/history'
+import { addDays, dayKey, daysInMonth, monthKey, monthsBetween } from '../data/dates'
+import { lruCache, removeKey } from '../data/storage'
 
 const REFRESH_MS = 60 * 60 * 1000
-const DAY_CHECK_MS = 60 * 1000
 const RETRY_MS = 30 * 1000
 const EMPTY: DayMap = new Map()
 
+type Stored = [string, DayHours][]
+// The recent window (~130 KB) is kept for the current place only; finished months (~43 KB
+// each) up to 24, least recently used out first.
+const recentCache = lruCache<Stored>('hist:v2:recent-index', 1)
+const monthCache = lruCache<Stored>('hist:v2:month-index', 24)
+
+// v1 entries held hours shifted by a fixed UTC offset; clear them once per page load.
+try {
+  Object.keys(localStorage).filter((k) => k.startsWith('hist:v1:')).forEach(removeKey)
+} catch {
+  // Storage unavailable: nothing to clear.
+}
+
 const placeKey = (lat: number, lon: number) => `${lat.toFixed(2)},${lon.toFixed(2)}`
-const recentCacheKey = (place: string) => `hist:v1:recent:${place}`
-const monthCacheKey = (place: string, mk: string) => `hist:v1:month:${place}:${mk}`
-const MONTH_INDEX_KEY = 'hist:v1:month-index'
-const MAX_CACHED_MONTHS = 24 // ~43 KB each; keeps the cache around 1 MB of the ~5 MB quota
+const parseDay = (key: string) => new Date(`${key}T00:00`)
 
-const readCache = (key: string): DayMap | null => {
-  try {
-    const raw = localStorage.getItem(key)
-    return raw ? new Map(JSON.parse(raw) as [string, DayHours][]) : null
-  } catch {
-    return null
+// One request per place and month, shared by every render and remount; dropped on failure
+// so the next attempt refetches.
+const monthRequests = new Map<string, Promise<DayMap>>()
+const loadMonth = (lat: number, lon: number, y: number, m: number, finished: boolean): Promise<DayMap> => {
+  const mk = monthKey(new Date(y, m, 1))
+  const key = `hist:v2:month:${placeKey(lat, lon)}:${mk}`
+  let request = monthRequests.get(key)
+  if (!request) {
+    const cached = finished ? monthCache.get(key) : null
+    request = cached
+      ? Promise.resolve(new Map(cached))
+      : fetchMonthHistory(lat, lon, y, m).then((days) => {
+          const whole = [...days.keys()].filter((k) => k.startsWith(mk)).length === daysInMonth(y, m)
+          if (finished && whole) monthCache.put(key, [...days])
+          return days
+        })
+    request.catch(() => monthRequests.delete(key))
+    monthRequests.set(key, request)
   }
+  return request
 }
-
-const writeCache = (key: string, days: DayMap): void => {
-  try {
-    localStorage.setItem(key, JSON.stringify([...days]))
-  } catch {
-    // Quota or private mode: caching only speeds up the next load.
-  }
-}
-
-/** Cache the recent window for this place, dropping other places' (~130 KB each). */
-const writeRecentCache = (key: string, days: DayMap): void => {
-  try {
-    Object.keys(localStorage)
-      .filter((k) => k.startsWith('hist:v1:recent:') && k !== key)
-      .forEach((k) => localStorage.removeItem(k))
-  } catch {
-    // Can't enumerate storage; just write ours.
-  }
-  writeCache(key, days)
-}
-
-/** Cache a finished month, evicting the oldest-cached months beyond the cap. */
-const writeMonthCache = (key: string, days: DayMap): void => {
-  try {
-    const index = (JSON.parse(localStorage.getItem(MONTH_INDEX_KEY) ?? '[]') as string[]).filter((k) => k !== key)
-    index.push(key)
-    while (index.length > MAX_CACHED_MONTHS) localStorage.removeItem(index.shift()!)
-    localStorage.setItem(MONTH_INDEX_KEY, JSON.stringify(index))
-  } catch {
-    // A corrupt index only costs us eviction; still try to cache the month.
-  }
-  writeCache(key, days)
-}
-
-interface Store { place: string; days: DayMap; recentReady: boolean }
 
 interface HistoryState { days: DayMap; error: string | null }
 
 /**
- * Hourly history for every day from `from` to `to` (local dates). The last 92 days come
- * from one forecast call (refreshed hourly, cached so a reload paints at once); older
- * months load on demand and, once complete, are cached for good.
+ * Hourly history for the local days `from`…`to`. Days inside the last RECENT_DAYS come from
+ * one forecast call (cached so a reload paints at once, refreshed hourly and when `today`
+ * rolls over); older days load by month. Each source owns its days by date, so both start
+ * at once.
  */
-export const useHistory = (lat: number, lon: number, from: Date, to: Date): HistoryState => {
+export const useHistory = (lat: number, lon: number, from: Date, to: Date, today: Date): HistoryState => {
   const place = placeKey(lat, lon)
-  const [store, setStore] = useState<Store>({ place, days: EMPTY, recentReady: false })
+  const [store, setStore] = useState({ place, days: EMPTY })
   const [error, setError] = useState<string | null>(null)
   const [retryTick, setRetryTick] = useState(0)
-  const requested = useRef(new Set<string>())
+  const todayKey = dayKey(today)
+  const fromKey = dayKey(from)
+  const toKey = dayKey(to)
 
-  // Merge into the store for this place; a store left over from another place is dropped.
-  const merge = (incoming: DayMap, overwrite: boolean, recentReady?: boolean) =>
+  // Recent data overwrites (it gets fresher); month data only fills gaps.
+  const merge = useCallback((forPlace: string, incoming: DayMap, overwrite: boolean) =>
     setStore((prev) => {
-      const base = prev.place === place ? prev.days : EMPTY
-      const days = new Map(base)
+      const days = new Map(prev.place === forPlace ? prev.days : EMPTY)
       incoming.forEach((v, k) => { if (overwrite || !days.has(k)) days.set(k, v) })
-      return { place, days, recentReady: recentReady ?? (prev.place === place && prev.recentReady) }
-    })
-  const mergeRef = useRef(merge)
-  const placeRef = useRef(place)
-  useEffect(() => { mergeRef.current = merge; placeRef.current = place })
+      return { place: forPlace, days }
+    }), [])
 
-  // Recent window: cache first, then network, then hourly.
   useEffect(() => {
     let cancelled = false
-    const cached = readCache(recentCacheKey(place))
-    if (cached) Promise.resolve().then(() => { if (!cancelled) mergeRef.current(cached, true) })
+    const key = `hist:v2:recent:${place}`
+    const cached = recentCache.get(key)
+    if (cached) Promise.resolve().then(() => { if (!cancelled) merge(place, new Map(cached), true) })
     const load = () =>
       fetchRecentHistory(lat, lon)
         .then((days) => {
           if (cancelled) return
-          writeRecentCache(recentCacheKey(place), days)
-          mergeRef.current(days, true, true)
+          recentCache.put(key, [...days])
+          merge(place, days, true)
           setError(null)
         })
+        .catch((err: Error) => { if (!cancelled) setError(err.message) })
+    load()
+    const id = setInterval(load, REFRESH_MS)
+    return () => { cancelled = true; clearInterval(id) }
+  }, [lat, lon, place, todayKey, merge])
+
+  useEffect(() => {
+    let cancelled = false
+    let retry: number | undefined
+    const recentStart = dayKey(addDays(parseDay(todayKey), -RECENT_DAYS))
+    const thisMonth = todayKey.slice(0, 7)
+    for (const { y, m } of monthsBetween(parseDay(fromKey), parseDay(toKey))) {
+      const firstShown = Math.max(new Date(y, m, 1).getTime(), parseDay(fromKey).getTime())
+      if (dayKey(new Date(firstShown)) >= recentStart) continue // the recent window has these
+      loadMonth(lat, lon, y, m, monthKey(new Date(y, m, 1)) < thisMonth)
+        .then((days) => { if (!cancelled) merge(place, days, false) })
         .catch((err: Error) => {
           if (cancelled) return
-          // Still let older months load; recent cells stay on cached data (or empty).
-          mergeRef.current(EMPTY, false, true)
           setError(err.message)
-        })
-    load()
-    const hourly = setInterval(load, REFRESH_MS)
-    // Also reload as soon as the local date rolls over, so the new day isn't blank for up to an hour.
-    let day = dayKey(new Date())
-    const dayCheck = setInterval(() => {
-      if (dayKey(new Date()) !== day) { day = dayKey(new Date()); load() }
-    }, DAY_CHECK_MS)
-    return () => { cancelled = true; clearInterval(hourly); clearInterval(dayCheck) }
-  }, [lat, lon, place])
-
-  const days = store.place === place ? store.days : EMPTY
-  const recentReady = store.place === place && store.recentReady
-  const fromKey = dayKey(from)
-  const toKey = dayKey(to)
-
-  // Older months: only once the recent window has landed, so we never fetch what it covers.
-  // Results are kept even if this effect re-runs (it does on every merge); they're only
-  // dropped if the place changed while the request was in flight.
-  useEffect(() => {
-    if (!recentReady) return
-    const today = startOfDay(new Date())
-    const thisMonth = monthKey(today)
-    for (const { y, m } of monthsBetween(new Date(fromKey + 'T00:00'), new Date(toKey + 'T00:00'))) {
-      const mk = `${y}-${String(m + 1).padStart(2, '0')}`
-      const tag = `${place}|${mk}`
-      if (requested.current.has(tag)) continue
-      const nDays = new Date(y, m + 1, 0).getDate()
-      const gaps = Array.from({ length: nDays }, (_, i) => new Date(y, m, i + 1))
-        .some((d) => d < today && !days.has(dayKey(d)))
-      if (!gaps) continue
-      requested.current.add(tag)
-      const cached = mk < thisMonth ? readCache(monthCacheKey(place, mk)) : null
-      const load = cached ? Promise.resolve(cached) : fetchMonthHistory(lat, lon, y, m)
-      load
-        .then((month) => {
-          if (!cached && mk < thisMonth && month.size === nDays) writeMonthCache(monthCacheKey(place, mk), month)
-          if (placeRef.current === place) mergeRef.current(month, false)
-        })
-        .catch((err: Error) => {
-          requested.current.delete(tag)
-          if (placeRef.current !== place) return
-          setError(err.message)
-          setTimeout(() => setRetryTick((t) => t + 1), RETRY_MS) // an idle wall still recovers
+          clearTimeout(retry)
+          retry = window.setTimeout(() => setRetryTick((t) => t + 1), RETRY_MS) // an idle wall still recovers
         })
     }
-  }, [recentReady, fromKey, toKey, place, lat, lon, days, retryTick])
+    return () => { cancelled = true; clearTimeout(retry) }
+  }, [lat, lon, place, fromKey, toKey, todayKey, retryTick, merge])
 
-  return { days, error }
+  return { days: store.place === place ? store.days : EMPTY, error }
 }

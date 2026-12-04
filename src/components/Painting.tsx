@@ -1,9 +1,9 @@
 import type { Composition, OklchColor } from '../engine/types'
 import { oklchCss } from '../engine/color'
 
-interface PaintingProps { composition: Composition; palette: OklchColor[] }
+interface PaintingProps { composition: Composition; palette: OklchColor[]; animate?: boolean }
 
-export const Painting = ({ composition, palette }: PaintingProps) => (
+export const Painting = ({ composition, palette, animate = true }: PaintingProps) => (
   <div
     className="relative"
     style={{ width: '100cqmin', height: '100cqmin' }}
@@ -22,7 +22,7 @@ export const Painting = ({ composition, palette }: PaintingProps) => (
           bottom: `${inset.bottom}%`,
           backgroundColor: oklchCss(palette[i]),
           opacity: composition.opacities[i],
-          transition: 'all 1s ease, background-color 1s ease',
+          transition: animate ? 'all 1s ease, background-color 1s ease' : 'none',
         }}
       />
     ))}

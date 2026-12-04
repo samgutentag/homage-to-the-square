@@ -1,4 +1,5 @@
-import { SPEEDS } from './time'
+import { clamp } from '../engine/color'
+import { formatMoment, SPEEDS } from './time'
 
 interface Props {
   min: number // epoch ms
@@ -14,9 +15,6 @@ interface Props {
 }
 
 const STEP_MS = 10 * 60 * 1000
-
-const fmt = (ms: number) =>
-  new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
 
 /** Replay mode's timeline: scrub or play through the last 92 days at a chosen speed. */
 export const PlaybackBar = ({ min, max, value, atNow, playing, speed, onScrub, onTogglePlay, onSpeed, onLive }: Props) => (
@@ -35,10 +33,10 @@ export const PlaybackBar = ({ min, max, value, atNow, playing, speed, onScrub, o
       min={min}
       max={max}
       step={STEP_MS}
-      value={Math.min(max, Math.max(min, value))}
+      value={clamp(value, min, max)}
       onChange={(e) => onScrub(Number(e.target.value))}
     />
-    <span className="w-32 text-right tabular-nums">{fmt(value)}{atNow ? ' · now' : ''}</span>
+    <span className="w-32 text-right tabular-nums">{formatMoment(value)}{atNow ? ' · now' : ''}</span>
     <select aria-label="Playback speed" value={speed} onChange={(e) => onSpeed(Number(e.target.value))}
       className="rounded-md border border-white/15 bg-neutral-800 px-1 py-0.5 [color-scheme:dark]">
       {SPEEDS.map((s, i) => <option key={s.label} value={i}>{s.label}</option>)}

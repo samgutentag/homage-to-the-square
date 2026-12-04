@@ -1,13 +1,10 @@
-import type { Composition, OklchColor, TempRange, Weather } from '../engine/types'
-import type { DayHours } from '../data/history'
-import { sampleDay } from '../data/history'
+import type { TempRange, Weather } from '../engine/types'
+import { sampleDay, type DayHours } from '../data/history'
+import { hourOfDay } from '../data/dates'
 import { deriveEnvironment } from '../engine/environment'
 import { buildPalette } from '../engine/palette'
 import { buildComposition } from '../engine/composition'
 import { elevationFor, moonIlluminationFor } from '../engine/sun'
-import { hourOfDay } from './time'
-
-export interface DayArt { composition: Composition; palette: OklchColor[] }
 
 /**
  * Paint a past day as it looked at the time of day in `at` (replay). The sun and moon
@@ -20,7 +17,7 @@ export const paintDay = (
   lat: number,
   lon: number,
   range: TempRange | undefined,
-): DayArt => {
+) => {
   const w = sampleDay(hours, hourOfDay(at))
   const moment = new Date(day.getFullYear(), day.getMonth(), day.getDate(), at.getHours(), at.getMinutes(), at.getSeconds())
   const sunElevationDeg = elevationFor(moment, lat, lon)
