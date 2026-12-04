@@ -1,213 +1,172 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Painting } from '../components/Painting'
-import { useClock } from '../hooks/useClock'
+import { dayKey, monthKey, parseMonthKey, startOfDay } from '../data/dates'
 import { useClimateRange } from '../hooks/useClimateRange'
 import { useHistory } from '../hooks/useHistory'
+import { useIdleCursor } from '../hooks/useIdleCursor'
+import { useViewport } from '../hooks/useViewport'
+import { DARK_BG } from '../theme'
 import { CalendarSettingsModal } from './CalendarSettingsModal'
 import { MadeWith } from './MadeWith'
 import { PlaybackBar } from './PlaybackBar'
 import { daysBackGrid, EARLIEST_MONTH, fitCells, monthGrid, type DayCell } from './layout'
 import { paintDay } from './paint'
-import { addDays, monthKey, SPEEDS, startOfDay, timelapseNow } from './time'
+import { formatMoment } from './time'
 import { useCalendarSettings } from './useCalendarSettings'
+import { useSimClock } from './useSimClock'
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December']
 const WEEKDAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']
-const PLAYBACK_DAYS = 92
-const TICK_MS = 100
+const BAR_H = 64
 
-const useViewport = () => {
-  const [size, setSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }))
-  useEffect(() => {
-    const onResize = () => setSize({ w: window.innerWidth, h: window.innerHeight })
-    window.addEventListener('resize', onResize)
-    return () => window.removeEventListener('resize', onResize)
-  }, [])
-  return size
-}
+type Art = ReturnType<typeof paintDay>
 
-/** Hide the cursor after a few still seconds so the wall stays clean. */
-const useIdleCursor = (ms = 3000) => {
-  const [idle, setIdle] = useState(false)
-  useEffect(() => {
-    let id = window.setTimeout(() => setIdle(true), ms)
-    const wake = () => { setIdle(false); clearTimeout(id); id = window.setTimeout(() => setIdle(true), ms) }
-    window.addEventListener('mousemove', wake)
-    return () => { clearTimeout(id); window.removeEventListener('mousemove', wake) }
-  }, [ms])
-  return idle
-}
+interface TileProps { day: DayCell; art: Art | undefined; size: number; gap: number; showDate: boolean; animate: boolean }
 
-const parseMonth = (mk: string) => { const [y, m] = mk.split('-').map(Number); return { y, m: m - 1 } }
+const DayTile = ({ day, art, size, gap, showDate, animate }: TileProps) => (
+  <div className="relative" style={{ width: size, height: size }}>
+    {art ? (
+      <div className="h-full w-full" style={{ containerType: 'size' }}>
+        <Painting composition={art.composition} palette={art.palette} animate={animate} />
+      </div>
+    ) : day.state === 'future' ? (
+      // Not yet happened: a faint tile, a step up from the wall, so the month's shape reads.
+      <div className="h-full w-full border border-white/[0.14] bg-white/[0.035]" />
+    ) : (
+      // Past, but no data (still loading or unavailable).
+      <div className="h-full w-full border border-white/[0.07]" />
+    )}
+    {showDate && (
+      <span className="pointer-events-none absolute left-[5%] top-[4%] text-white/60 mix-blend-difference" style={{ fontSize: size * 0.09 }}>
+        {day.date.getDate()}
+      </span>
+    )}
+    {day.state === 'today' && <span className="absolute inset-x-0 h-0.5 bg-white/50" style={{ bottom: -gap * 0.55 }} />}
+  </div>
+)
 
-/** Full-screen wall of paintings, one per day, each replaying its weather at the current time of day. */
+/** Full-screen wall of paintings, one per day, each replaying its weather at the wall's time of day. */
 export const CalendarView = () => {
   const { settings, update } = useCalendarSettings()
   const { layout, time, place, showTitle, showDates } = settings
-  const playback = time === 'replay'
+  const replay = time === 'replay'
+  const clock = useSimClock(time)
+  const { sim, real } = clock
   const [modalOpen, setModalOpen] = useState(false)
-  const [override, setOverride] = useState<number | null>(null) // Replay position (epoch ms); null = now
-  const [playing, setPlaying] = useState(false)
-  const [speed, setSpeed] = useState(1)
-  const real = useClock(time === 'timelapse' ? 5000 : 30000)
   const viewport = useViewport()
   const idle = useIdleCursor()
 
-  const sim = useMemo(
-    () => (time === 'replay' && override != null ? new Date(override) : time === 'timelapse' ? timelapseNow(real) : real),
-    [override, time, real],
-  )
-  const simToday = startOfDay(sim)
   const currentMonth = monthKey(real)
   const shownMonth = settings.month ?? monthKey(sim)
+  const { y: shownY, m: shownM } = parseMonthKey(shownMonth)
 
   // ---- grid ----
-  const month = layout === 'month' ? monthGrid(parseMonth(shownMonth).y, parseMonth(shownMonth).m, sim) : null
-  const cells: DayCell[] = month ? month.cells : daysBackGrid(settings.cols, settings.rows, sim)
-  const cols = layout === 'month' ? 7 : Math.min(settings.cols, cells.length)
-  const rows = month ? month.rows : Math.ceil(cells.length / cols)
-  const reserved = (showTitle ? 40 : 0) + (playback ? 64 : 0)
-  const { cell, gap } = fitCells(viewport.w * 0.92, viewport.h * 0.9 - reserved, cols, rows, month && showDates ? 1 : 0)
+  // Rebuilt only when the simulated day changes, so the paintings below stay memoized.
+  const simDay = dayKey(sim)
+  const { cols, rows } = settings
+  const grid = useMemo(() => {
+    const today = new Date(`${simDay}T00:00`)
+    return layout === 'month' ? monthGrid(shownY, shownM, today) : daysBackGrid(cols, rows, today)
+  }, [layout, shownY, shownM, cols, rows, simDay])
+  const { cells } = grid
+  const weekdays = grid.weekdays && showDates
+  const reserved = (showTitle ? 40 : 0) + (replay ? BAR_H : 0)
+  const { cell, gap } = fitCells(viewport.w * 0.92, viewport.h * 0.9 - reserved, grid.cols, grid.rows, weekdays ? 1 : 0)
 
   // ---- data ----
   // Only the days on screen, and never past the (simulated) present.
+  const simToday = startOfDay(sim)
   const lastCell = cells[cells.length - 1].date
-  const history = useHistory(place.lat, place.lon, cells[0].date, lastCell < simToday ? lastCell : simToday)
+  const history = useHistory(place.lat, place.lon, cells[0].date, lastCell < simToday ? lastCell : simToday, real)
   const range = useClimateRange(place.lat, place.lon)?.annual
+
+  const arts = useMemo(() => {
+    const out = new Map<string, Art>()
+    for (const c of cells) {
+      const hours = c.state === 'future' ? undefined : history.days.get(c.key)
+      if (hours) out.set(c.key, paintDay(hours, c.date, sim, place.lat, place.lon, range))
+    }
+    return out
+  }, [cells, history.days, sim, place.lat, place.lon, range])
 
   // ---- month navigation ----
   const shiftMonth = useCallback((delta: number) => {
-    const { y, m } = parseMonth(shownMonth)
-    const next = monthKey(new Date(y, m + delta, 1))
+    const next = monthKey(new Date(shownY, shownM + delta, 1))
     if (next > currentMonth || next < EARLIEST_MONTH) return
     update({ month: next === currentMonth ? null : next })
-  }, [shownMonth, currentMonth, update])
-
-  // ---- playback ----
-  const playbackMax = real.getTime()
-  const playbackMin = addDays(startOfDay(real), -PLAYBACK_DAYS).getTime()
-  // Play from the present has nowhere to go, so it starts from the timeline's beginning.
-  const togglePlay = useCallback(() => {
-    if (!playing && (override == null || override >= Date.now() - 60 * 1000)) setOverride(playbackMin)
-    setPlaying((p) => !p)
-  }, [playing, override, playbackMin])
-  // Leaving Replay resets it, so coming back starts paused at the current moment.
-  const resetReplay = () => { setPlaying(false); setOverride(null) }
-
-  const overrideRef = useRef(override)
-  useEffect(() => { overrideRef.current = override })
-  useEffect(() => {
-    if (!playing) return
-    const rate = SPEEDS[speed].rate
-    const id = setInterval(() => {
-      const now = Date.now()
-      const next = (overrideRef.current ?? now) + TICK_MS * rate
-      if (next >= now) { setPlaying(false); setOverride(now) } else setOverride(next)
-    }, TICK_MS)
-    return () => clearInterval(id)
-  }, [playing, speed])
+  }, [shownY, shownM, currentMonth, update])
 
   // ---- keyboard ----
+  const { togglePlay } = clock
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (modalOpen) return
-      const tag = (e.target as HTMLElement | null)?.tagName
       // Focused controls handle their own keys (Space on a button already clicks it).
-      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'BUTTON' || tag === 'A') return
+      if ((e.target as Element | null)?.closest?.('button,a,input,select,textarea,[contenteditable]')) return
       if (layout === 'month' && e.key === 'ArrowLeft') shiftMonth(-1)
       if (layout === 'month' && e.key === 'ArrowRight') shiftMonth(1)
-      if (playback && e.key === ' ') { e.preventDefault(); togglePlay() }
+      if (replay && e.key === ' ') { e.preventDefault(); togglePlay() }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [modalOpen, layout, playback, shiftMonth, togglePlay])
+  }, [modalOpen, layout, replay, shiftMonth, togglePlay])
 
   // ---- title ----
-  const { y: shownY, m: shownM } = parseMonth(shownMonth)
-  const placeShort = place.name.split(',')[0]
-  const heading = month
+  const heading = layout === 'month'
     ? `${MONTHS[shownM]} ${shownY}`
-    : `${cells.length} days to ${cells[cells.length - 1].date.toLocaleDateString([], { month: 'short', day: 'numeric' })}`
-  const clockNote = time !== 'live'
-    ? ` · ${sim.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
-    : ''
-
-  const renderCell = (c: DayCell) => {
-    const hours = c.state === 'future' ? undefined : history.days.get(c.key)
-    const art = hours ? paintDay(hours, c.date, sim, place.lat, place.lon, range) : null
-    return (
-      <div key={c.key} className="relative" style={{ width: cell, height: cell }}>
-        {art ? (
-          <div className="h-full w-full" style={{ containerType: 'size' }}>
-            <Painting composition={art.composition} palette={art.palette} />
-          </div>
-        ) : c.state === 'future' ? (
-          // Not yet happened: a faint tile, a step up from the wall, so the month's shape reads.
-          <div className="h-full w-full border border-white/[0.14] bg-white/[0.035]" />
-        ) : (
-          // Past, but no data (still loading or unavailable).
-          <div className="h-full w-full border border-white/[0.07]" />
-        )}
-        {showDates && (
-          <span className="pointer-events-none absolute left-[5%] top-[4%] text-white/60 mix-blend-difference" style={{ fontSize: cell * 0.09 }}>
-            {c.date.getDate()}
-          </span>
-        )}
-        {c.state === 'today' && (
-          <span className="absolute inset-x-0 h-0.5 bg-white/50" style={{ bottom: -gap * 0.55 }} />
-        )}
-      </div>
-    )
-  }
+    : `${cells.length} days to ${lastCell.toLocaleDateString([], { month: 'short', day: 'numeric' })}`
+  const clockNote = time !== 'live' ? ` · ${formatMoment(sim)}` : ''
 
   return (
     <>
-    <div
-      className={`fixed inset-0 flex flex-col items-center justify-center bg-[#0d0d0d] text-white/55 ${idle && !modalOpen ? 'cursor-none' : 'cursor-pointer'}`}
-      style={{ paddingBottom: playback ? 64 : 0 }}
-      onClick={() => setModalOpen(true)}
-    >
-      {showTitle && (
-        <div className="mb-[1.6vmin] text-[1.6vmin] italic tracking-wide">
-          {heading}, {placeShort}{clockNote}
+      <div
+        className={`fixed inset-0 flex flex-col items-center justify-center text-white/55 ${idle && !modalOpen ? 'cursor-none' : 'cursor-pointer'}`}
+        style={{ backgroundColor: DARK_BG, paddingBottom: replay ? BAR_H : 0 }}
+        onClick={() => setModalOpen(true)}
+      >
+        {showTitle && (
+          <div className="mb-[1.6vmin] text-[1.6vmin] italic tracking-wide">
+            {heading}, {place.name.split(',')[0]}{clockNote}
+          </div>
+        )}
+        <div className="grid" style={{ gridTemplateColumns: `repeat(${grid.cols}, ${cell}px)`, gap }}>
+          {weekdays && WEEKDAYS.map((d, i) => (
+            <div key={`dow-${i}`} className="self-end text-center opacity-60" style={{ fontSize: cell * 0.1 }}>{d}</div>
+          ))}
+          {Array.from({ length: grid.leadingBlanks }, (_, i) => <div key={`blank-${i}`} />)}
+          {cells.map((c) => (
+            <DayTile key={c.key} day={c} art={arts.get(c.key)} size={cell} gap={gap} showDate={showDates} animate={!clock.playing} />
+          ))}
         </div>
-      )}
-      <div className="grid" style={{ gridTemplateColumns: `repeat(${cols}, ${cell}px)`, gap }}>
-        {month && showDates && WEEKDAYS.map((d, i) => (
-          <div key={`dow-${i}`} className="self-end text-center opacity-60" style={{ fontSize: cell * 0.1 }}>{d}</div>
-        ))}
-        {month && Array.from({ length: month.leadingBlanks }, (_, i) => <div key={`blank-${i}`} />)}
-        {cells.map(renderCell)}
-      </div>
 
-      <MadeWith
-        className={`fixed bottom-3 right-4 transition-opacity duration-700 ${idle || modalOpen ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
-      />
-
-      {history.error && history.days.size === 0 && (
-        <p className="fixed bottom-4 left-4 text-xs text-red-300/80">Couldn’t load weather history: {history.error}</p>
-      )}
-
-      {playback && (
-        <PlaybackBar
-          min={playbackMin}
-          max={playbackMax}
-          value={sim.getTime()}
-          atNow={override == null}
-          playing={playing}
-          speed={speed}
-          onScrub={(ms) => { setPlaying(false); setOverride(ms) }}
-          onTogglePlay={togglePlay}
-          onSpeed={setSpeed}
-          onLive={() => { resetReplay(); update({ time: 'live' }) }}
+        <MadeWith
+          className={`fixed bottom-3 right-4 transition-opacity duration-700 ${idle || modalOpen ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
         />
-      )}
-    </div>
+
+        {history.error && history.days.size === 0 && (
+          <p className="fixed bottom-4 left-4 text-xs text-red-300/80">Couldn’t load weather history: {history.error}</p>
+        )}
+
+        {replay && (
+          <PlaybackBar
+            min={clock.min}
+            max={clock.max}
+            value={sim.getTime()}
+            atNow={clock.atNow}
+            playing={clock.playing}
+            speed={clock.speed}
+            onScrub={clock.scrub}
+            onTogglePlay={togglePlay}
+            onSpeed={clock.setSpeed}
+            onLive={() => update({ time: 'live' })}
+          />
+        )}
+      </div>
 
       {modalOpen && (
         <CalendarSettingsModal
           settings={settings}
-          update={(patch) => { if (patch.time && patch.time !== 'replay') resetReplay(); update(patch) }}
+          update={update}
           shownMonth={shownMonth}
           currentMonth={currentMonth}
           onShiftMonth={shiftMonth}

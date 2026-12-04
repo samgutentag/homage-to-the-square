@@ -1,32 +1,45 @@
+import { PILL_TRACK, pillClass } from './pill'
+
 export interface Option<T> { label: string; value: T }
 
-export function Segmented<T>({ label, options, value, onChange }: {
-  label: string
+interface ControlProps<T> {
   options: Option<T>[]
   value: T
   onChange: (v: T) => void
-}) {
+  tabs?: boolean // render as an ARIA tablist (for a choice that swaps a panel below)
+  className?: string
+}
+
+/** A row of pill buttons, one selected. */
+export function SegmentedControl<T>({ options, value, onChange, tabs, className = 'flex' }: ControlProps<T>) {
+  return (
+    <div role={tabs ? 'tablist' : undefined} className={`${className} ${PILL_TRACK}`}>
+      {options.map((opt) => {
+        const active = opt.value === value
+        return (
+          <button
+            key={opt.label}
+            type="button"
+            role={tabs ? 'tab' : undefined}
+            aria-selected={tabs ? active : undefined}
+            aria-pressed={tabs ? undefined : active}
+            onClick={() => onChange(opt.value)}
+            className={pillClass(active)}
+          >
+            {opt.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+/** A labeled settings row holding a SegmentedControl. */
+export function Segmented<T>({ label, ...control }: { label: string } & ControlProps<T>) {
   return (
     <div className="flex items-center justify-between gap-4">
       <span className="text-sm text-white/60">{label}</span>
-      <div className="flex gap-1 rounded-full bg-white/5 p-1">
-        {options.map((opt) => {
-          const active = opt.value === value
-          return (
-            <button
-              key={opt.label}
-              type="button"
-              aria-pressed={active}
-              onClick={() => onChange(opt.value)}
-              className={`rounded-full px-3 py-1 text-xs leading-none transition-colors ${
-                active ? 'bg-white/90 text-black' : 'text-white/70 hover:text-white'
-              }`}
-            >
-              {opt.label}
-            </button>
-          )
-        })}
-      </div>
+      <SegmentedControl {...control} />
     </div>
   )
 }

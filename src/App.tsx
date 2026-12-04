@@ -19,14 +19,11 @@ import { SettingsModal } from './components/SettingsModal'
 import type { Environment, TempRange } from './engine/types'
 import { CalendarView } from './calendar/CalendarView'
 import { ViewSwitch } from './components/ViewSwitch'
+import { DARK_BG, LIGHT_BG } from './theme'
 
 // Quiet near-neutral gray. Only shown on the rare failure path (weather never loads);
 // the normal path gates the reveal on real data, so this no longer flashes on startup.
 const NEUTRAL: Environment = { hueDeg: 250, chroma: 0.02, lightness: 0.4, warmShift: 0, fogContrast: 1, moonLift: 0 }
-
-// The "wall" the painting hangs on. Not pure black/white — a near-black and a soft gallery off-white.
-const DARK_BG = '#0d0d0d'
-const LIGHT_BG = '#f1efe8'
 
 const GearButton = ({ onClick }: { onClick: () => void }) => (
   <button

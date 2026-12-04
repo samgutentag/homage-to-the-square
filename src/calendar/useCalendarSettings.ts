@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ResolvedPlace } from '../engine/types'
 import { DEFAULT_PLACE } from '../hooks/usePlace'
+import { readJSON, writeJSON } from '../data/storage'
 
-export type CalendarLayout = 'month' | 'back'
 /** live: the real clock. timelapse: the last 48 days, 30 min each. replay: scrub/play with the slider. */
 export type CalendarTime = 'live' | 'timelapse' | 'replay'
 
 export interface CalendarSettings {
-  layout: CalendarLayout
+  layout: 'month' | 'back'
   month: string | null // 'YYYY-MM'; null follows the current month (rolls over on the 1st)
   cols: number
   rows: number
@@ -29,6 +29,8 @@ export const CALENDAR_DEFAULTS: CalendarSettings = {
 }
 
 const STORAGE_KEY = 'calendar:v1'
+export const MAX_COLS = 31
+export const MAX_ROWS = 12
 
 const oneOf = <T extends string>(v: unknown, options: readonly T[], fallback: T): T =>
   options.includes(v as T) ? (v as T) : fallback
@@ -49,8 +51,8 @@ export const parseSettings = (raw: unknown): CalendarSettings => {
   return {
     layout: oneOf(s.layout, ['month', 'back'], d.layout),
     month: typeof s.month === 'string' && /^\d{4}-\d{2}$/.test(s.month) ? s.month : null,
-    cols: intIn(s.cols, 1, 31, d.cols),
-    rows: intIn(s.rows, 1, 12, d.rows),
+    cols: intIn(s.cols, 1, MAX_COLS, d.cols),
+    rows: intIn(s.rows, 1, MAX_ROWS, d.rows),
     time,
     place: isPlace(s.place) ? s.place : d.place,
     showTitle: bool(s.showTitle, d.showTitle),
@@ -58,25 +60,10 @@ export const parseSettings = (raw: unknown): CalendarSettings => {
   }
 }
 
-const load = (): CalendarSettings => {
-  try {
-    return parseSettings(JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null'))
-  } catch {
-    return CALENDAR_DEFAULTS
-  }
-}
-
 /** Calendar-wall preferences, persisted so the wall comes back the same after a reload. */
 export const useCalendarSettings = () => {
-  const [settings, setSettings] = useState<CalendarSettings>(load)
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(settings))
-    } catch {
-      // Private mode / quota: persistence is best-effort.
-    }
-  }, [settings])
+  const [settings, setSettings] = useState(() => parseSettings(readJSON(STORAGE_KEY)))
+  useEffect(() => writeJSON(STORAGE_KEY, settings), [settings])
 
   const update = useCallback((patch: Partial<CalendarSettings>) => setSettings((s) => ({ ...s, ...patch })), [])
   return { settings, update }

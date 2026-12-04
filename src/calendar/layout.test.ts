@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { daysBackGrid, fitCells, MAX_DAYS_BACK, monthGrid, monthsBetween } from './layout'
+import { RECENT_DAYS } from '../data/history'
+import { daysBackGrid, fitCells, monthGrid } from './layout'
 
 describe('monthGrid', () => {
   it('lays out December 2026 Sunday-first with future days marked', () => {
@@ -20,14 +21,16 @@ describe('monthGrid', () => {
 
 describe('daysBackGrid', () => {
   it('ends with today, oldest first', () => {
-    const cells = daysBackGrid(7, 5, new Date(2026, 11, 4, 9))
+    const g = daysBackGrid(7, 5, new Date(2026, 11, 4, 9))
+    const { cells } = g
+    expect(g).toMatchObject({ cols: 7, rows: 5, leadingBlanks: 0, weekdays: false })
     expect(cells).toHaveLength(35)
     expect(cells[34]).toMatchObject({ key: '2026-12-04', state: 'today' })
     expect(cells[0].key).toBe('2026-10-31')
   })
 
   it('caps the grid at the history limit', () => {
-    expect(daysBackGrid(31, 12, new Date(2026, 11, 4))).toHaveLength(MAX_DAYS_BACK)
+    expect(daysBackGrid(31, 12, new Date(2026, 11, 4)).cells).toHaveLength(RECENT_DAYS)
   })
 })
 
@@ -36,13 +39,5 @@ describe('fitCells', () => {
     const { cell, gap } = fitCells(1600, 900, 7, 5)
     expect(cell * 5 + gap * 4).toBeLessThanOrEqual(900)
     expect(cell * 7 + gap * 6).toBeLessThanOrEqual(1600)
-  })
-})
-
-describe('monthsBetween', () => {
-  it('spans a year boundary', () => {
-    expect(monthsBetween(new Date(2025, 10, 20), new Date(2026, 1, 2))).toEqual([
-      { y: 2025, m: 10 }, { y: 2025, m: 11 }, { y: 2026, m: 0 }, { y: 2026, m: 1 },
-    ])
   })
 })

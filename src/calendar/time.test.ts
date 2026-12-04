@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { addDays, dayKey, hourOfDay, monthKey, timelapseNow, TIMELAPSE_DAYS } from './time'
+import { addDays, dayKey, hourOfDay } from '../data/dates'
+import { timelapseNow, TIMELAPSE_DAYS } from './time'
 
 describe('timelapseNow', () => {
   it('starts 48 days back at midnight', () => {
@@ -26,16 +27,5 @@ describe('timelapseNow', () => {
   it('is deterministic for a given wall-clock moment', () => {
     const real = new Date(2026, 6, 1, 14, 7, 30)
     expect(timelapseNow(real).getTime()).toBe(timelapseNow(new Date(real)).getTime())
-  })
-})
-
-describe('date helpers', () => {
-  it('formats keys in local time', () => {
-    expect(dayKey(new Date(2026, 0, 5))).toBe('2026-01-05')
-    expect(monthKey(new Date(2026, 0, 5))).toBe('2026-01')
-  })
-
-  it('adds days across month boundaries', () => {
-    expect(dayKey(addDays(new Date(2026, 2, 1), -1))).toBe('2026-02-28')
   })
 })

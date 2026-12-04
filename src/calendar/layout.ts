@@ -1,45 +1,42 @@
-import { addDays, dayKey, startOfDay } from './time'
-
-/** Most cells a days-back grid shows: the forecast API's past_days ceiling. */
-export const MAX_DAYS_BACK = 92
+import { addDays, dayKey, daysInMonth, startOfDay } from '../data/dates'
+import { RECENT_DAYS } from '../data/history'
 
 /** Earliest pickable month: where the hourly archive begins. */
 export const EARLIEST_MONTH = '1940-01'
 
-export type CellState = 'past' | 'today' | 'future'
+export interface DayCell { key: string; date: Date; state: 'past' | 'today' | 'future' }
 
-export interface DayCell { key: string; date: Date; state: CellState }
-
-export interface MonthGrid {
-  leadingBlanks: number // empty slots before the 1st (Sunday-first week)
-  rows: number
+/** What the wall draws, in the same shape for both layouts. */
+export interface Grid {
   cells: DayCell[]
+  cols: number
+  rows: number
+  leadingBlanks: number // empty slots before the first cell
+  weekdays: boolean // month grids get a weekday header row
 }
 
-const stateFor = (date: Date, today: Date): CellState => {
-  const diff = startOfDay(date).getTime() - startOfDay(today).getTime()
+const stateFor = (date: Date, today: Date): DayCell['state'] => {
+  const diff = date.getTime() - startOfDay(today).getTime()
   return diff < 0 ? 'past' : diff === 0 ? 'today' : 'future'
 }
 
-/** A Sunday-first month grid (m = 0–11). Days after `today` are 'future' (drawn empty). */
-export const monthGrid = (y: number, m: number, today: Date): MonthGrid => {
+const cell = (date: Date, today: Date): DayCell => ({ key: dayKey(date), date, state: stateFor(date, today) })
+
+/** A Sunday-first month (m = 0–11). Days after `today` are 'future' (drawn empty). */
+export const monthGrid = (y: number, m: number, today: Date): Grid => {
   const leadingBlanks = new Date(y, m, 1).getDay()
-  const nDays = new Date(y, m + 1, 0).getDate()
-  const cells = Array.from({ length: nDays }, (_, i) => {
-    const date = new Date(y, m, i + 1)
-    return { key: dayKey(date), date, state: stateFor(date, today) }
-  })
-  return { leadingBlanks, rows: Math.ceil((leadingBlanks + nDays) / 7), cells }
+  const n = daysInMonth(y, m)
+  const cells = Array.from({ length: n }, (_, i) => cell(new Date(y, m, i + 1), today))
+  return { cells, cols: 7, rows: Math.ceil((leadingBlanks + n) / 7), leadingBlanks, weekdays: true }
 }
 
-/** The last cols×rows days (capped), oldest first, ending with `today`. */
-export const daysBackGrid = (cols: number, rows: number, today: Date): DayCell[] => {
-  const n = Math.min(Math.max(1, cols) * Math.max(1, rows), MAX_DAYS_BACK)
+/** The last cols×rows days (capped at the recent window), oldest first, ending with `today`. */
+export const daysBackGrid = (cols: number, rows: number, today: Date): Grid => {
+  const n = Math.min(cols * rows, RECENT_DAYS)
   const end = startOfDay(today)
-  return Array.from({ length: n }, (_, i) => {
-    const date = addDays(end, i - (n - 1))
-    return { key: dayKey(date), date, state: i === n - 1 ? 'today' : 'past' }
-  })
+  const cells = Array.from({ length: n }, (_, i) => cell(addDays(end, i - (n - 1)), today))
+  const c = Math.min(cols, n)
+  return { cells, cols: c, rows: Math.ceil(n / c), leadingBlanks: 0, weekdays: false }
 }
 
 const GAP_RATIO = 0.12
@@ -54,19 +51,6 @@ export const fitCells = (
 ): { cell: number; gap: number } => {
   const byW = width / (cols + (cols - 1) * GAP_RATIO)
   const byH = height / (rows + headerRows * 0.35 + (rows - 1) * GAP_RATIO)
-  const cell = Math.max(4, Math.floor(Math.min(byW, byH)))
-  return { cell, gap: Math.round(cell * GAP_RATIO) }
-}
-
-/** Every (year, month) a date span touches, oldest first. */
-export const monthsBetween = (from: Date, to: Date): { y: number; m: number }[] => {
-  const out: { y: number; m: number }[] = []
-  let y = from.getFullYear()
-  let m = from.getMonth()
-  while (y < to.getFullYear() || (y === to.getFullYear() && m <= to.getMonth())) {
-    out.push({ y, m })
-    m += 1
-    if (m === 12) { m = 0; y += 1 }
-  }
-  return out
+  const size = Math.max(4, Math.floor(Math.min(byW, byH)))
+  return { cell: size, gap: Math.round(size * GAP_RATIO) }
 }
