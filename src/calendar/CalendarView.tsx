@@ -43,9 +43,10 @@ const parseMonth = (mk: string) => { const [y, m] = mk.split('-').map(Number); r
 /** Full-screen wall of paintings, one per day, each replaying its weather at the current time of day. */
 export const CalendarView = () => {
   const { settings, update } = useCalendarSettings()
-  const { layout, time, place, showTitle, showDates, playback } = settings
+  const { layout, time, place, showTitle, showDates } = settings
+  const playback = time === 'replay'
   const [modalOpen, setModalOpen] = useState(false)
-  const [override, setOverride] = useState<number | null>(null) // timeline scrub/play position (epoch ms)
+  const [override, setOverride] = useState<number | null>(null) // Replay position (epoch ms); null = now
   const [playing, setPlaying] = useState(false)
   const [speed, setSpeed] = useState(1)
   const real = useClock(time === 'timelapse' ? 5000 : 30000)
@@ -53,7 +54,7 @@ export const CalendarView = () => {
   const idle = useIdleCursor()
 
   const sim = useMemo(
-    () => (override != null ? new Date(override) : time === 'timelapse' ? timelapseNow(real) : real),
+    () => (time === 'replay' && override != null ? new Date(override) : time === 'timelapse' ? timelapseNow(real) : real),
     [override, time, real],
   )
   const simToday = startOfDay(sim)
@@ -89,7 +90,8 @@ export const CalendarView = () => {
     if (!playing && override == null) setOverride(sim.getTime())
     setPlaying((p) => !p)
   }, [playing, override, sim])
-  const goLive = () => { setPlaying(false); setOverride(null) }
+  // Leaving Replay resets it, so coming back starts paused at the current moment.
+  const resetReplay = () => { setPlaying(false); setOverride(null) }
 
   useEffect(() => {
     if (!playing) return
@@ -124,7 +126,7 @@ export const CalendarView = () => {
   const heading = month
     ? `${MONTHS[shownM]} ${shownY}`
     : `${cells.length} days to ${cells[cells.length - 1].date.toLocaleDateString([], { month: 'short', day: 'numeric' })}`
-  const clockNote = override != null || time === 'timelapse'
+  const clockNote = time !== 'live'
     ? ` · ${sim.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
     : ''
 
@@ -189,13 +191,13 @@ export const CalendarView = () => {
           min={playbackMin}
           max={playbackMax}
           value={sim.getTime()}
-          live={override == null}
+          atNow={override == null}
           playing={playing}
           speed={speed}
           onScrub={(ms) => { setPlaying(false); setOverride(ms) }}
           onTogglePlay={togglePlay}
           onSpeed={setSpeed}
-          onLive={goLive}
+          onLive={() => { resetReplay(); update({ time: 'live' }) }}
         />
       )}
     </div>
@@ -203,7 +205,7 @@ export const CalendarView = () => {
       {modalOpen && (
         <CalendarSettingsModal
           settings={settings}
-          update={(patch) => { if (patch.playback === false) goLive(); update(patch) }}
+          update={(patch) => { if (patch.time && patch.time !== 'replay') resetReplay(); update(patch) }}
           shownMonth={shownMonth}
           currentMonth={currentMonth}
           onShiftMonth={shiftMonth}

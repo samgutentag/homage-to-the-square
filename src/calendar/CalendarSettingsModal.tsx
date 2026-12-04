@@ -2,9 +2,10 @@ import { useEffect, useState } from 'react'
 import { Segmented } from '../components/Segmented'
 import { CitySearch } from '../components/CitySearch'
 import { MadeWith } from './MadeWith'
+import { ViewSwitch } from '../components/ViewSwitch'
 import { EARLIEST_MONTH, MAX_DAYS_BACK } from './layout'
 import { TIMELAPSE_DAYS } from './time'
-import type { CalendarSettings } from './useCalendarSettings'
+import type { CalendarSettings, CalendarTime } from './useCalendarSettings'
 
 interface Props {
   settings: CalendarSettings
@@ -14,6 +15,24 @@ interface Props {
   onShiftMonth: (delta: number) => void
   onClose: () => void
 }
+
+const TIME_MODES: { value: CalendarTime; label: string; blurb: string }[] = [
+  {
+    value: 'live',
+    label: 'Live',
+    blurb: 'Follows the real clock. Every day is shown at this moment\u2019s time of day, so the wall moves through dawn, dusk and night with you.',
+  },
+  {
+    value: 'timelapse',
+    label: 'Time-lapse',
+    blurb: `Plays the last ${TIMELAPSE_DAYS} days on its own, 30 minutes per day: ${TIMELAPSE_DAYS} days back at midnight, yesterday by 11:30 PM.`,
+  },
+  {
+    value: 'replay',
+    label: 'Replay',
+    blurb: 'Shows a timeline across the last 92 days. Scrub to any moment, or press play at 1 day per 30 min, 1 min or 10 s.',
+  },
+]
 
 const btn = 'rounded-md border border-white/15 bg-white/5 px-2 py-0.5 text-xs text-white/80 hover:text-white disabled:opacity-30'
 const input = 'rounded-md border border-white/15 bg-neutral-800 px-1.5 py-0.5 text-xs text-white [color-scheme:dark]'
@@ -54,13 +73,39 @@ export const CalendarSettingsModal = ({ settings, update, shownMonth, currentMon
         className="w-[min(24rem,calc(100vw-2rem))] rounded-2xl border border-white/15 bg-neutral-900/95 p-5 text-white shadow-2xl"
       >
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-sm font-medium tracking-wide text-white/90">Calendar</h2>
+          <ViewSwitch current="calendar" />
           <button type="button" aria-label="Close settings" onClick={onClose} className="rounded-full px-2 text-lg leading-none text-white/50 hover:text-white">×</button>
         </div>
 
         <div className="mb-4">
           <span className="mb-1.5 block text-sm text-white/60">Location <span className="text-white/35">· {settings.place.name}</span></span>
           <CitySearch onSelect={(place) => update({ place })} />
+        </div>
+
+        <div className="mb-4">
+          <div role="tablist" aria-label="Time mode" className="grid grid-cols-3 gap-1 rounded-full bg-white/5 p-1">
+            {TIME_MODES.map((mode) => {
+              const active = settings.time === mode.value
+              return (
+                <button
+                  key={mode.value}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  aria-controls="time-mode-blurb"
+                  onClick={() => update({ time: mode.value })}
+                  className={`rounded-full py-1.5 text-xs leading-none transition-colors ${
+                    active ? 'bg-white/90 text-black' : 'text-white/70 hover:text-white'
+                  }`}
+                >
+                  {mode.label}
+                </button>
+              )
+            })}
+          </div>
+          <p id="time-mode-blurb" role="tabpanel" className="mt-2 min-h-[2.6em] px-1 text-[11px] leading-snug text-white/50">
+            {TIME_MODES.find((m) => m.value === settings.time)?.blurb}
+          </p>
         </div>
 
         <div className="flex flex-col gap-3">
@@ -105,12 +150,6 @@ export const CalendarSettingsModal = ({ settings, update, shownMonth, currentMon
             </div>
           )}
           <Segmented
-            label="Time"
-            options={[{ label: 'Live', value: 'live' as const }, { label: 'Time-lapse', value: 'timelapse' as const }]}
-            value={settings.time}
-            onChange={(time) => update({ time })}
-          />
-          <Segmented
             label="Title"
             options={[{ label: 'On', value: true }, { label: 'Off', value: false }]}
             value={settings.showTitle}
@@ -122,24 +161,16 @@ export const CalendarSettingsModal = ({ settings, update, shownMonth, currentMon
             value={settings.showDates}
             onChange={(showDates) => update({ showDates })}
           />
-          <Segmented
-            label="Timeline slider"
-            options={[{ label: 'On', value: true }, { label: 'Off', value: false }]}
-            value={settings.playback}
-            onChange={(playback) => update({ playback })}
-          />
         </div>
 
         <p className="mt-4 text-[11px] leading-snug text-white/40">
-          {settings.time === 'live'
-            ? 'Every day is shown as it looked at this moment’s time of day, so the whole wall moves through dawn, dusk and night with you.'
-            : `Each past day plays for 30 minutes, so one real day covers the last ${TIMELAPSE_DAYS} days. It starts ${TIMELAPSE_DAYS} days back at midnight and reaches yesterday by 11:30 PM.`}
-          {' '}Months before 2018 have no fog data. ← → change month; Space plays the timeline.
+          Each day shows its own weather at the time of day the wall is on. Months before 2018 have
+          no fog data. ← → change month{settings.time === 'replay' ? '; Space plays and pauses' : ''}.
         </p>
         <MadeWith className="mt-2" />
 
         <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-3">
-          <a href="./" className="text-xs text-white/60 hover:text-white">‹ Back to the painting</a>
+          <span />
           <div className="flex gap-2">
             <button type="button" className={btn} onClick={toggleFullscreen}>{fullscreen ? 'Exit full screen' : 'Full screen'}</button>
             <button type="button" className="rounded-md bg-white/90 px-3 py-0.5 text-xs text-black hover:bg-white" onClick={onClose}>Done</button>

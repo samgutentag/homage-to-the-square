@@ -13,11 +13,10 @@ const SCALING_OPTIONS: Option<ScalingMode>[] = [
 interface SettingsModalProps {
   onClose: () => void
   onLearnMode: () => void
-  onCalendar?: () => void
   onSelectPlace: (place: ResolvedPlace) => void
 }
 
-export const SettingsModal = ({ onClose, onLearnMode, onCalendar, onSelectPlace }: SettingsModalProps) => {
+export const SettingsModal = ({ onClose, onLearnMode, onSelectPlace }: SettingsModalProps) => {
   const { fahrenheit, imperial, lightBg, scalingMode, setFahrenheit, setImperial, setLightBg, setScalingMode } = useSettings()
 
   useEffect(() => {
@@ -85,7 +84,7 @@ export const SettingsModal = ({ onClose, onLearnMode, onCalendar, onSelectPlace 
           “Color by” stretches the temperature→hue scale across the day’s, month’s, or year’s
           local range. Wider color in mild climates.
         </p>
-        <div className="mt-4 flex flex-col gap-2.5 border-t border-white/10 pt-3">
+        <div className="mt-4 border-t border-white/10 pt-3">
           <button
             type="button"
             onClick={onLearnMode}
@@ -94,16 +93,6 @@ export const SettingsModal = ({ onClose, onLearnMode, onCalendar, onSelectPlace 
             <span>Learn mode</span>
             <span className="text-white/40">how the painting reads the weather →</span>
           </button>
-          {onCalendar && (
-            <button
-              type="button"
-              onClick={onCalendar}
-              className="flex w-full items-center justify-between text-xs text-white/70 hover:text-white"
-            >
-              <span>Calendar wall</span>
-              <span className="text-white/40">one painting per day →</span>
-            </button>
-          )}
         </div>
       </div>
     </div>

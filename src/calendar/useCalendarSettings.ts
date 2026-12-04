@@ -3,7 +3,8 @@ import type { ResolvedPlace } from '../engine/types'
 import { DEFAULT_PLACE } from '../hooks/usePlace'
 
 export type CalendarLayout = 'month' | 'back'
-export type CalendarTime = 'live' | 'timelapse'
+/** live: the real clock. timelapse: the last 48 days, 30 min each. replay: scrub/play with the slider. */
+export type CalendarTime = 'live' | 'timelapse' | 'replay'
 
 export interface CalendarSettings {
   layout: CalendarLayout
@@ -14,7 +15,6 @@ export interface CalendarSettings {
   place: ResolvedPlace
   showTitle: boolean
   showDates: boolean
-  playback: boolean // the timeline slider, for testing
 }
 
 export const CALENDAR_DEFAULTS: CalendarSettings = {
@@ -26,7 +26,6 @@ export const CALENDAR_DEFAULTS: CalendarSettings = {
   place: DEFAULT_PLACE,
   showTitle: false,
   showDates: false,
-  playback: false,
 }
 
 const STORAGE_KEY = 'calendar:v1'
@@ -34,7 +33,10 @@ const STORAGE_KEY = 'calendar:v1'
 const load = (): CalendarSettings => {
   try {
     const raw = localStorage.getItem(STORAGE_KEY)
-    return raw ? { ...CALENDAR_DEFAULTS, ...(JSON.parse(raw) as Partial<CalendarSettings>) } : CALENDAR_DEFAULTS
+    if (!raw) return CALENDAR_DEFAULTS
+    // `playback` was the old separate slider switch; the slider is now the Replay mode.
+    const { playback, ...saved } = JSON.parse(raw) as Partial<CalendarSettings> & { playback?: boolean }
+    return { ...CALENDAR_DEFAULTS, ...saved, ...(playback && !saved.time ? { time: 'replay' as const } : {}) }
   } catch {
     return CALENDAR_DEFAULTS
   }
