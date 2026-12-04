@@ -1,0 +1,534 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Homage to the Square: Calendar (prototype)</title>
+<style>
+  :root { --wall: #0d0d0d; --ink: rgba(255,255,255,.55); --empty: rgba(255,255,255,.07); }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--wall); color: var(--ink);
+    font: 13px/1.35 ui-sans-serif, system-ui, -apple-system, sans-serif; overflow: hidden; }
+  body.idle, body.idle * { cursor: none !important; }
+  #stage { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; cursor: pointer; }
+  #heading { font-style: italic; letter-spacing: .02em; margin-bottom: 1.6vmin; font-size: 1.6vmin; min-height: 1em; }
+  #grid { display: grid; gap: var(--gap); }
+  .cell { position: relative; width: var(--cell); height: var(--cell); }
+  .cell .sq { position: absolute; transition: background-color 1.5s ease, top 1.5s ease, bottom 1.5s ease, left 1.5s ease, right 1.5s ease, opacity 1.5s ease; }
+  .mini { position: absolute; inset: 0; }
+  .mini + .mini { display: none; }
+  /* triptych: three paintings side by side, each a third of the cell, centered vertically */
+  body.triptych .mini { inset: auto; width: 31%; height: 31%; top: 34.5%; }
+  body.triptych .mini + .mini { display: block; }
+  body.triptych .mini:nth-child(1) { left: 0; }
+  body.triptych .mini:nth-child(2) { left: 34.5%; }
+  body.triptych .mini:nth-child(3) { left: 69%; }
+  .cell.empty { outline: 1px solid var(--empty); outline-offset: -1px; }
+  .cell.blank { visibility: hidden; }
+  .cell.today::after { content: ''; position: absolute; left: 0; right: 0; bottom: calc(var(--gap) * -0.55); height: 2px; background: rgba(255,255,255,.5); }
+  .label { position: absolute; top: 4%; left: 5%; font-size: calc(var(--cell) * .09); color: rgba(255,255,255,.55); mix-blend-mode: difference; pointer-events: none; }
+  .dow { text-align: center; font-size: calc(var(--cell) * .1); align-self: end; opacity: .6; }
+  body.no-dates .label, body.no-dates .dow { display: none; }
+  body.no-title #heading { visibility: hidden; }
+  #error { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); color: #e99; }
+
+  /* settings modal */
+  #backdrop { position: fixed; inset: 0; z-index: 20; display: none; align-items: center; justify-content: center; background: rgba(0,0,0,.45); backdrop-filter: blur(3px); }
+  #backdrop.open { display: flex; }
+  #modal { width: min(420px, calc(100vw - 32px)); background: #161616; color: rgba(255,255,255,.88); border: 1px solid rgba(255,255,255,.12);
+    border-radius: 16px; padding: 18px 20px 16px; box-shadow: 0 20px 60px rgba(0,0,0,.6); }
+  #modal h2 { margin: 0 0 12px; font-size: 14px; font-weight: 600; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 7px 0; border-top: 1px solid rgba(255,255,255,.06); }
+  .row:first-of-type { border-top: 0; }
+  .row > span { color: rgba(255,255,255,.6); }
+  .seg { display: inline-flex; border: 1px solid #3a3a3a; border-radius: 8px; overflow: hidden; }
+  .seg button { background: transparent; color: rgba(255,255,255,.7); border: 0; padding: 4px 10px; font: inherit; cursor: pointer; }
+  .seg button + button { border-left: 1px solid #3a3a3a; }
+  .seg button.on { background: rgba(255,255,255,.14); color: #fff; }
+  #modal select, #modal input { background: #222; color: #eee; border: 1px solid #3a3a3a; border-radius: 6px; padding: 3px 6px; font: inherit; color-scheme: dark; }
+  #modal input[type=number] { width: 52px; }
+  .monthnav { display: inline-flex; align-items: center; gap: 6px; }
+  .monthnav button, .actions button { background: #222; color: #eee; border: 1px solid #3a3a3a; border-radius: 6px; padding: 3px 9px; font: inherit; cursor: pointer; }
+  .monthnav button:disabled { opacity: .35; cursor: default; }
+  .hint { margin-top: 10px; font-size: 11.5px; color: rgba(255,255,255,.4); }
+  .actions { display: flex; justify-content: space-between; margin-top: 12px; }
+  .actions .primary { background: #eee; color: #111; border-color: #eee; }
+
+  /* playback bar */
+  #playbar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 15; display: none; align-items: center; gap: 12px;
+    width: min(720px, calc(100vw - 32px)); padding: 8px 14px; border-radius: 999px; background: rgba(0,0,0,.7);
+    border: 1px solid rgba(255,255,255,.15); backdrop-filter: blur(8px); color: rgba(255,255,255,.85); }
+  body.playback #playbar { display: flex; }
+  #playbar button, #playbar select { background: #222; color: #eee; border: 1px solid #3a3a3a; border-radius: 6px; padding: 3px 9px; font: inherit; cursor: pointer; color-scheme: dark; }
+  #scrub { flex: 1; accent-color: #ddd; }
+  #clock { font-variant-numeric: tabular-nums; min-width: 64px; text-align: right; }
+  body.playing .cell .sq { transition-duration: .25s; }
+  body.idle #playbar { opacity: .15; }
+</style>
+</head>
+<body>
+<div id="stage"><div id="heading"></div><div id="grid"></div></div>
+<div id="error"></div>
+
+<div id="playbar">
+  <button id="play" aria-label="Play">▶</button>
+  <input id="scrub" type="range" min="0" max="1439" step="1" aria-label="Time of day">
+  <span id="clock"></span>
+  <select id="speed" aria-label="Playback speed">
+    <option value="20">1 day / 20s</option>
+    <option value="60" selected>1 day / 1 min</option>
+    <option value="300">1 day / 5 min</option>
+  </select>
+  <button id="live">Live</button>
+</div>
+
+<div id="backdrop">
+  <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <h2 id="modal-title">Calendar settings</h2>
+    <div class="row"><span>Layout</span>
+      <div class="seg" data-setting="layout"><button data-v="month">Month</button><button data-v="back">Days back</button></div></div>
+    <div class="row month-only"><span>Month</span>
+      <div class="monthnav">
+        <button id="prev" aria-label="Previous month">‹</button>
+        <input id="month" type="month">
+        <button id="next" aria-label="Next month">›</button>
+        <button id="thisMonth">Now</button>
+      </div></div>
+    <div class="row back-only"><span>Grid</span>
+      <div><input id="cols" type="number" min="1" max="31"> × <input id="rows" type="number" min="1" max="12"> <span id="count" style="opacity:.5"></span></div></div>
+    <div class="row"><span>Mode</span>
+      <div class="seg" data-setting="mode"><button data-v="replay">Replay</button><button data-v="static">Static</button></div></div>
+    <div class="row static-only"><span>Snapshot</span>
+      <select id="bucket">
+        <option value="auto">Follows the clock</option>
+        <option value="morning">Morning avg</option>
+        <option value="day">Afternoon avg</option>
+        <option value="night">Night avg</option>
+        <option value="triptych">Split: morning · afternoon · night</option>
+        <option value="nested">Nested: night → morning → afternoon → evening</option>
+      </select></div>
+    <div class="row"><span>Playback</span>
+      <label><input id="playback" type="checkbox"> Timeline slider</label></div>
+    <div class="row"><span>Show</span>
+      <div><label><input id="showTitle" type="checkbox"> Title</label>&nbsp;&nbsp;<label><input id="showDates" type="checkbox"> Dates</label></div></div>
+    <div class="hint" id="hint"></div>
+    <div class="actions"><button id="fs">Full screen</button><button class="primary" id="done">Done</button></div>
+  </div>
+</div>
+
+<script>
+// ---------- engine (ported 1:1 from src/engine) ----------
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const clamp01 = v => clamp(v, 0, 1);
+const lerp = (a, b, t) => a + (b - a) * t;
+const rotateHueToward = (from, to, t) => { const d = ((to - from + 540) % 360) - 180; return (((from + d * t) % 360) + 360) % 360; };
+const tempToHue = (tC, r) => 250 + clamp01((tC - r.coldC) / (r.hotC - r.coldC)) * (50 - 250);
+const grayness = (cloud, precip) => clamp01((cloud / 100) * 0.8 + (precip / 10) * 0.5);
+const dayness = e => clamp01((e + 6) / 12);
+const lightnessFor = (cloud, precip, e) => lerp(0.14, lerp(0.8, 0.34, grayness(cloud, precip)), dayness(e));
+const sunToWarmShift = e => Math.max(0, 1 - Math.abs(e) / 10);
+const fogContrast = v => clamp(v / 10000, 0.15, 1);
+const sunToLift = e => lerp(0, 4, clamp01((e + 10) / 70));
+
+const deriveEnv = (w, elev, moon, range) => ({
+  hueDeg: tempToHue(w.tempC, range),
+  chroma: clamp01(1 - grayness(w.cloud, w.precip)),
+  lightness: lightnessFor(w.cloud, w.precip, elev),
+  warmShift: sunToWarmShift(elev),
+  fogContrast: fogContrast(w.visM),
+  moonLift: elev < -6 ? clamp01(moon) : 0,
+});
+const buildPalette = env => {
+  const baseL = 0.2 + env.lightness * 0.45, step = 0.12 * env.fogContrast, baseC = 0.02 + env.chroma * 0.16;
+  const hue = rotateHueToward(env.hueDeg, 70, env.warmShift * 0.6);
+  const out = [];
+  for (let i = 0; i < 4; i++) out.push({ l: clamp(baseL + i * step, 0.05, 0.97), c: Math.max(0, baseC * (1 - i * 0.12)), h: (((hue + i * 6) % 360) + 360) % 360 });
+  if (env.moonLift > 0) { out[3].l = clamp(out[3].l + env.moonLift * 0.25, 0.05, 0.97); out[3].c += env.moonLift * 0.03; }
+  return out;
+};
+const G = { top: 0, left: 0, right: 0, bottom: 0 };
+const T4 = [G, { top: 15, left: 10, right: 10, bottom: 5 }, { top: 30, left: 20, right: 20, bottom: 10 }, { top: 45, left: 30, right: 30, bottom: 15 }];
+const T3 = [G, { top: 20, left: 15, right: 15, bottom: 10 }, { top: 40, left: 30, right: 30, bottom: 20 }, { top: 50, left: 40, right: 40, bottom: 30 }];
+const buildComposition = (hum, elev) => {
+  const t = clamp01((65 - hum) / 30), lift = sunToLift(elev);
+  const insets = T4.map((a, i) => {
+    if (i === 0) return G;
+    const b = T3[i], m = { top: lerp(a.top, b.top, t), left: lerp(a.left, b.left, t), right: lerp(a.right, b.right, t), bottom: lerp(a.bottom, b.bottom, t) };
+    return { ...m, top: Math.max(2, m.top - lift), bottom: m.bottom + lift };
+  });
+  return { insets, opacities: [1, 1, 1, 1 - t] };
+};
+const css = c => `oklch(${c.l.toFixed(4)} ${c.c.toFixed(4)} ${c.h.toFixed(2)})`;
+
+// ---------- sun + moon (small approximations so the prototype needs no suncalc) ----------
+const RAD = Math.PI / 180;
+const sunElevation = (date, lat, lon) => {
+  const d = date.getTime() / 86400000 - 10957.5; // days since J2000
+  const g = (357.529 + 0.98560028 * d) * RAD, q = 280.459 + 0.98564736 * d;
+  const L = (q + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * RAD, e = (23.439 - 0.00000036 * d) * RAD;
+  const ra = Math.atan2(Math.cos(e) * Math.sin(L), Math.cos(L)), dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const gmst = (18.697374558 + 24.06570982441908 * d) % 24;
+  const ha = (gmst * 15 + lon) * RAD - ra;
+  return Math.asin(Math.sin(lat * RAD) * Math.sin(dec) + Math.cos(lat * RAD) * Math.cos(dec) * Math.cos(ha)) / RAD;
+};
+const moonIllum = date => { const age = ((date.getTime() - Date.UTC(2000, 0, 6, 18, 14)) / 86400000) % 29.530589; return (1 - Math.cos(2 * Math.PI * age / 29.530589)) / 2; };
+
+// ---------- data ----------
+const PLACE = { lat: 34.42, lon: -119.70, name: 'Santa Barbara' };
+const BUCKETS = { morning: [6, 10, 8], day: [11, 16, 14], evening: [17, 20, 18], night: [19, 23, 21] }; // [fromHour, toHour, sunHour]
+const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+const CLEAR_VIS_M = 10000; // the 1940 archive has no visibility, so days it fills render with no fog
+const EARLIEST_MONTH = '2000-01';
+const FOG_SINCE = '2018-01-01'; // archived forecast runs (with visibility) start here
+const days = new Map();      // 'YYYY-MM-DD' → 24 hourly records
+const loadedMonths = new Set();
+let range = null;
+
+const pad = n => String(n).padStart(2, '0');
+const key = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const monthKey = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}`;
+const pct = (arr, p) => { const s = [...arr].sort((a, b) => a - b); const r = (p / 100) * (s.length - 1); return s[Math.floor(r)] + (r % 1) * (s[Math.ceil(r)] - s[Math.floor(r)]); };
+
+const ingest = (h, { overwrite }) => {
+  const byDay = new Map();
+  h.time.forEach((t, i) => {
+    const k = t.slice(0, 10);
+    if (!byDay.has(k)) byDay.set(k, []);
+    byDay.get(k).push({ tempC: h.temperature_2m[i], cloud: h.cloud_cover[i], precip: h.precipitation[i],
+      visM: h.visibility ? h.visibility[i] : CLEAR_VIS_M, hum: h.relative_humidity_2m[i] });
+  });
+  for (const [k, hours] of byDay) {
+    if (hours.length < 24 || hours.some(r => r.tempC == null)) continue; // incomplete day: leave it empty
+    if (overwrite || !days.has(k)) days.set(k, hours);
+  }
+};
+
+// Recent 92 days, from the forecast API: the only source with hourly visibility (fog).
+async function loadRecent() {
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${PLACE.lat}&longitude=${PLACE.lon}` +
+    `&hourly=temperature_2m,cloud_cover,precipitation,visibility,relative_humidity_2m&past_days=92&forecast_days=1&timezone=auto`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`weather fetch failed: ${res.status}`);
+  const h = (await res.json()).hourly;
+  if (!h?.time?.length) throw new Error('weather payload was empty');
+  ingest(h, { overwrite: true });
+  try { localStorage.setItem(RECENT_CACHE, JSON.stringify(h)); } catch (err) { console.warn('could not cache weather', err); }
+}
+// Paint from the last good payload right away; the API can take 15s+ to answer.
+const RECENT_CACHE = `calendar-proto-recent-${PLACE.lat},${PLACE.lon}`;
+function loadCachedRecent() {
+  try { const h = JSON.parse(localStorage.getItem(RECENT_CACHE) || 'null'); if (h?.time?.length) { ingest(h, { overwrite: true }); return true; } }
+  catch (err) { console.warn('ignoring bad weather cache', err); }
+  return false;
+}
+
+const HOURLY = 'temperature_2m,cloud_cover,precipitation,relative_humidity_2m';
+async function fetchHourly(base, from, to, fields) {
+  const url = `${base}?latitude=${PLACE.lat}&longitude=${PLACE.lon}&start_date=${from}&end_date=${to}&hourly=${fields}&timezone=auto`;
+  const res = await fetch(url);
+  if (!res.ok) throw new Error(`${new URL(base).host} fetch failed: ${res.status}`);
+  return (await res.json()).hourly;
+}
+const monthHasGaps = (first, last) => {
+  for (let d = new Date(first); d <= last; d.setDate(d.getDate() + 1)) if (d < startOfToday() && !days.has(key(d))) return true;
+  return false;
+};
+
+// Any older month. Recent data wins; archived forecasts (with fog) fill from 2018 on;
+// the 1940 archive (no fog) fills whatever is still missing.
+async function loadMonth(y, m) {
+  const mk = `${y}-${pad(m + 1)}`;
+  if (loadedMonths.has(mk)) return;
+  const first = new Date(y, m, 1), last = new Date(y, m + 1, 0);
+  if (monthHasGaps(first, last) && key(last) >= FOG_SINCE) {
+    try {
+      const h = await fetchHourly('https://historical-forecast-api.open-meteo.com/v1/forecast', key(first), key(last), HOURLY + ',visibility');
+      if (h?.time?.length) ingest(h, { overwrite: false });
+    } catch (err) { console.warn('archived forecasts unavailable, falling back to the archive', err); }
+  }
+  if (monthHasGaps(first, last)) {
+    const h = await fetchHourly('https://archive-api.open-meteo.com/v1/archive', key(first), key(last), HOURLY);
+    if (h?.time?.length) ingest(h, { overwrite: false });
+  }
+  loadedMonths.add(mk);
+}
+
+// One stable temperature scale for every cell and every month: the city's 10-year
+// 2nd–98th percentile, same as the app's "Annual" scaling. Cached; it never changes.
+async function loadRange() {
+  const cacheKey = `calendar-proto-range-${PLACE.lat},${PLACE.lon}`;
+  const cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+  if (cached) { range = cached; return; }
+  try {
+    const url = `https://archive-api.open-meteo.com/v1/archive?latitude=${PLACE.lat}&longitude=${PLACE.lon}` +
+      `&start_date=2015-01-01&end_date=2024-12-31&daily=temperature_2m_max,temperature_2m_min&timezone=auto`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`climate fetch failed: ${res.status}`);
+    const d = (await res.json()).daily;
+    range = { coldC: pct(d.temperature_2m_min.filter(v => v != null), 2), hotC: pct(d.temperature_2m_max.filter(v => v != null), 98) };
+    localStorage.setItem(cacheKey, JSON.stringify(range));
+  } catch (err) {
+    console.warn('climate range unavailable, using global span', err);
+    range = { coldC: -10, hotC: 35 };
+  }
+}
+
+const sample = (hours, hourFloat) => { // interpolate between hourly records
+  const i = Math.floor(hourFloat), f = hourFloat - i, a = hours[i], b = hours[Math.min(23, i + 1)] ?? a;
+  const mix = k => (a[k] == null || b[k] == null) ? (a[k] ?? b[k]) : lerp(a[k], b[k], f);
+  return { tempC: mix('tempC'), cloud: mix('cloud'), precip: mix('precip'), visM: mix('visM') ?? CLEAR_VIS_M, hum: mix('hum') };
+};
+const average = (hours, from, to) => {
+  const slice = hours.slice(from, to + 1);
+  const avg = k => slice.reduce((s, r) => s + (r[k] ?? 0), 0) / slice.length;
+  return { tempC: avg('tempC'), cloud: avg('cloud'), precip: avg('precip'), visM: avg('visM') || CLEAR_VIS_M, hum: avg('hum') };
+};
+const bucketFor = hour => hour >= 5 && hour < 11 ? 'morning' : hour >= 11 && hour < 18 ? 'day' : 'night';
+
+const artFor = (w, at) => {
+  const elev = sunElevation(at, PLACE.lat, PLACE.lon);
+  return { composition: buildComposition(w.hum, elev), palette: buildPalette(deriveEnv(w, elev, moonIllum(at), range)) };
+};
+const bucketArt = (date, hours, name) => {
+  const b = BUCKETS[name];
+  return artFor(average(hours, b[0], b[1]), new Date(date.getFullYear(), date.getMonth(), date.getDate(), b[2]));
+};
+
+// Returns the paintings for one cell: one normally, three for the split triptych.
+function paintDay(date, now) {
+  const hours = days.get(key(date));
+  if (!hours) return null;
+  if (S.mode === 'replay') {
+    const at = new Date(date.getFullYear(), date.getMonth(), date.getDate(), now.getHours(), now.getMinutes());
+    return [artFor(sample(hours, now.getHours() + now.getMinutes() / 60), at)];
+  }
+  if (S.bucket === 'triptych') return ['morning', 'day', 'night'].map(n => bucketArt(date, hours, n));
+  if (S.bucket === 'nested') {
+    // One painting read outside-in as the day: the ground is night, the inner squares
+    // step through morning, afternoon and evening. Each square keeps its own palette
+    // slot so the light-to-dark nesting still holds.
+    const [night, morning, day, evening] = ['night', 'morning', 'day', 'evening'].map(n => bucketArt(date, hours, n));
+    return [{ composition: day.composition, palette: [night.palette[0], morning.palette[1], day.palette[2], evening.palette[3]] }];
+  }
+  return [bucketArt(date, hours, S.bucket === 'auto' ? bucketFor(now.getHours()) : S.bucket)];
+}
+
+// ---------- settings ----------
+const $ = id => document.getElementById(id);
+const DEFAULTS = { layout: 'month', month: null, cols: 7, rows: 5, mode: 'replay', bucket: 'auto', showTitle: true, showDates: true, playback: false };
+const S = { ...DEFAULTS, ...JSON.parse(localStorage.getItem('calendar-proto-v2') || '{}') };
+// Earlier builds saved the old 16×5 default; move those onto the new 7×5 default.
+if (S.cols === 16 && S.rows === 5) S.cols = 7;
+const save = () => localStorage.setItem('calendar-proto-v2', JSON.stringify(S));
+// Playback: minutes since midnight that stand in for the real clock (null = live).
+let clockOverride = null;
+const getNow = () => {
+  const t = new Date();
+  if (clockOverride == null) return t;
+  t.setHours(Math.floor(clockOverride / 60), Math.floor(clockOverride % 60), 0, 0);
+  return t;
+};
+const startOfToday = () => { const t = new Date(); t.setHours(0, 0, 0, 0); return t; };
+// month: null means "whatever this month is", so the wall rolls over on the 1st by itself.
+const shownMonth = () => {
+  if (!S.month) { const t = new Date(); return { y: t.getFullYear(), m: t.getMonth() }; }
+  const [y, m] = S.month.split('-').map(Number);
+  return { y, m: m - 1 };
+};
+
+function syncModal() {
+  document.querySelectorAll('.seg').forEach(seg => seg.querySelectorAll('button').forEach(b => b.classList.toggle('on', S[seg.dataset.setting] === b.dataset.v)));
+  document.querySelectorAll('.month-only').forEach(n => n.style.display = S.layout === 'month' ? '' : 'none');
+  document.querySelectorAll('.back-only').forEach(n => n.style.display = S.layout === 'back' ? '' : 'none');
+  document.querySelectorAll('.static-only').forEach(n => n.style.display = S.mode === 'static' ? '' : 'none');
+  const { y, m } = shownMonth(), now = monthKey(new Date()), mk = `${y}-${pad(m + 1)}`;
+  $('month').value = mk; $('month').max = now; $('month').min = EARLIEST_MONTH;
+  $('next').disabled = mk >= now; $('prev').disabled = mk <= EARLIEST_MONTH;
+  $('thisMonth').disabled = !S.month;
+  $('cols').value = S.cols; $('rows').value = S.rows;
+  const n = S.cols * S.rows; $('count').textContent = `${Math.min(n, 92)} days`;
+  $('bucket').value = S.bucket; $('showTitle').checked = S.showTitle; $('showDates').checked = S.showDates;
+  $('playback').checked = S.playback;
+  const now2 = getNow();
+  $('hint').textContent = (S.mode === 'replay'
+    ? `Every day shown as it looked at ${now2.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`
+    : S.bucket === 'triptych' ? 'Each day as three paintings: morning, afternoon and night averages.'
+    : S.bucket === 'nested' ? 'Each day in one painting: night outside, then morning, afternoon and evening toward the center.'
+    : `Each day's ${S.bucket === 'auto' ? bucketFor(now2.getHours()) : S.bucket} average.`) +
+    ' Months before 2018 have no fog data. Esc closes. ← → change month. Space plays/pauses playback.';
+}
+
+function update(patch) { Object.assign(S, patch); save(); syncModal(); build(); }
+function shiftMonth(delta) {
+  const { y, m } = shownMonth(), d = new Date(y, m + delta, 1), mk = monthKey(d);
+  if (mk > monthKey(new Date()) || mk < EARLIEST_MONTH) return;
+  update({ month: mk === monthKey(new Date()) ? null : mk });
+}
+
+document.querySelectorAll('.seg').forEach(seg => seg.addEventListener('click', e => { const v = e.target.dataset?.v; if (v) update({ [seg.dataset.setting]: v }); }));
+$('month').addEventListener('change', e => { const v = e.target.value; if (v) update({ month: v >= monthKey(new Date()) ? null : v }); });
+$('prev').addEventListener('click', () => shiftMonth(-1));
+$('next').addEventListener('click', () => shiftMonth(1));
+$('thisMonth').addEventListener('click', () => update({ month: null }));
+$('cols').addEventListener('change', e => update({ cols: clamp(+e.target.value || 1, 1, 31) }));
+$('rows').addEventListener('change', e => update({ rows: clamp(+e.target.value || 1, 1, 12) }));
+$('bucket').addEventListener('change', e => update({ bucket: e.target.value }));
+$('showTitle').addEventListener('change', e => update({ showTitle: e.target.checked }));
+$('showDates').addEventListener('change', e => update({ showDates: e.target.checked }));
+$('playback').addEventListener('change', e => { update({ playback: e.target.checked }); if (!e.target.checked) goLive(); syncPlaybar(); });
+
+// ---------- playback ----------
+let playTimer = null, lastTick = 0;
+const fmtClock = min => new Date(2000, 0, 1, Math.floor(min / 60), Math.floor(min % 60)).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+function syncPlaybar() {
+  document.body.classList.toggle('playback', S.playback);
+  const n = getNow(), min = clockOverride ?? n.getHours() * 60 + n.getMinutes();
+  $('scrub').value = Math.floor(min);
+  $('clock').textContent = fmtClock(min) + (clockOverride == null ? ' (live)' : '');
+  $('play').textContent = playTimer ? '❚❚' : '▶';
+  $('live').disabled = clockOverride == null;
+}
+function setClock(min) { clockOverride = ((min % 1440) + 1440) % 1440; syncPlaybar(); paint(); }
+function stopPlay() { if (playTimer) cancelAnimationFrame(playTimer); playTimer = null; document.body.classList.remove('playing'); syncPlaybar(); }
+function goLive() { stopPlay(); clockOverride = null; syncPlaybar(); paint(); }
+function step(ts) {
+  const dt = (ts - lastTick) / 1000; lastTick = ts;
+  const minutesPerSec = 1440 / +$('speed').value;
+  clockOverride = ((clockOverride + dt * minutesPerSec) % 1440 + 1440) % 1440;
+  // Repainting every frame is wasteful; each cell only needs a new color every few sim-minutes.
+  if (Math.floor(clockOverride / 3) !== step.last) { step.last = Math.floor(clockOverride / 3); paint(); }
+  syncPlaybar();
+  playTimer = requestAnimationFrame(step);
+}
+$('play').addEventListener('click', () => {
+  if (playTimer) return stopPlay();
+  if (clockOverride == null) { const n = new Date(); clockOverride = n.getHours() * 60 + n.getMinutes(); }
+  document.body.classList.add('playing');
+  lastTick = performance.now(); playTimer = requestAnimationFrame(step);
+  syncPlaybar();
+});
+$('scrub').addEventListener('input', e => { const v = +e.target.value; stopPlay(); document.body.classList.add('playing'); setClock(v); });
+$('scrub').addEventListener('change', () => document.body.classList.remove('playing'));
+$('live').addEventListener('click', goLive);
+
+const openModal = () => { syncModal(); $('backdrop').classList.add('open'); };
+const closeModal = () => $('backdrop').classList.remove('open');
+$('stage').addEventListener('click', openModal);
+$('backdrop').addEventListener('click', e => { if (e.target === $('backdrop')) closeModal(); });
+$('done').addEventListener('click', closeModal);
+$('fs').addEventListener('click', () => {
+  const req = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
+  req?.catch?.(err => console.warn('fullscreen refused', err));
+});
+document.addEventListener('fullscreenchange', () => { $('fs').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'; });
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeModal();
+  if (e.key === ' ' && S.playback && !$('backdrop').classList.contains('open')) { e.preventDefault(); $('play').click(); }
+  if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
+  if (S.layout === 'month' && e.key === 'ArrowLeft') shiftMonth(-1);
+  if (S.layout === 'month' && e.key === 'ArrowRight') shiftMonth(1);
+});
+// Hide the cursor after a few idle seconds so the wall stays clean.
+let idleTimer;
+addEventListener('mousemove', () => { document.body.classList.remove('idle'); clearTimeout(idleTimer); idleTimer = setTimeout(() => document.body.classList.add('idle'), 3000); });
+
+// ---------- rendering ----------
+function makeCell(date, cls) {
+  const el = document.createElement('div');
+  el.className = 'cell ' + (cls || '');
+  for (let m = 0; m < 3; m++) {
+    const mini = document.createElement('div'); mini.className = 'mini';
+    for (let i = 0; i < 4; i++) { const s = document.createElement('div'); s.className = 'sq'; mini.appendChild(s); }
+    el.appendChild(mini);
+  }
+  const lab = document.createElement('div'); lab.className = 'label'; lab.textContent = date ? date.getDate() : '';
+  el.appendChild(lab);
+  return el;
+}
+function paintCell(el, arts) {
+  const minis = el.querySelectorAll('.mini');
+  if (!arts) { el.classList.add('empty'); el.querySelectorAll('.sq').forEach(s => s.style.opacity = 0); return; }
+  el.classList.remove('empty');
+  minis.forEach((mini, m) => {
+    const art = arts[m], sq = mini.querySelectorAll('.sq');
+    if (!art) { sq.forEach(s => s.style.opacity = 0); return; }
+    art.composition.insets.forEach((r, i) => Object.assign(sq[i].style, {
+      top: r.top + '%', left: r.left + '%', right: r.right + '%', bottom: r.bottom + '%',
+      backgroundColor: css(art.palette[i]), opacity: art.composition.opacities[i],
+    }));
+  });
+}
+
+// Pick the largest square cell that fits cols×rows on screen.
+function fit(cols, rows, extraRows = 0) {
+  const W = innerWidth * 0.92, H = innerHeight * 0.9 - (S.showTitle ? 30 : 0);
+  const gapRatio = 0.12;
+  const cell = Math.floor(Math.min(W / (cols + (cols - 1) * gapRatio), H / (rows + extraRows * 0.35 + (rows - 1) * gapRatio)));
+  document.documentElement.style.setProperty('--cell', cell + 'px');
+  document.documentElement.style.setProperty('--gap', Math.round(cell * gapRatio) + 'px');
+  $('grid').style.gridTemplateColumns = `repeat(${cols}, var(--cell))`;
+}
+
+let cells = [];
+let buildToken = 0;
+async function build() {
+  const token = ++buildToken;
+  document.body.classList.toggle('no-title', !S.showTitle);
+  document.body.classList.toggle('no-dates', !S.showDates);
+  document.body.classList.toggle('triptych', S.mode === 'static' && S.bucket === 'triptych');
+  const grid = $('grid'); grid.innerHTML = ''; cells = [];
+  const today = startOfToday();
+
+  if (S.layout === 'month') {
+    const { y, m } = shownMonth();
+    const first = new Date(y, m, 1), nDays = new Date(y, m + 1, 0).getDate();
+    fit(7, Math.ceil((first.getDay() + nDays) / 7), 1);
+    'SMTWTFS'.split('').forEach(d => { const h = document.createElement('div'); h.className = 'dow'; h.textContent = d; grid.appendChild(h); });
+    for (let i = 0; i < first.getDay(); i++) grid.appendChild(makeCell(null, 'blank'));
+    for (let d = 1; d <= nDays; d++) {
+      const date = new Date(y, m, d);
+      const el = makeCell(date, date.getTime() === today.getTime() ? 'today' : '');
+      grid.appendChild(el); cells.push({ el, date, future: date > today });
+    }
+    $('heading').textContent = `${MONTHS[m]} ${y}, ${PLACE.name}`;
+    paint();
+    try { await loadMonth(y, m); } catch (err) { $('error').textContent = `couldn't load ${MONTHS[m]} ${y}: ${err.message}`; return; }
+    if (token === buildToken) { $('error').textContent = ''; paint(); }
+  } else {
+    const n = Math.min(S.cols * S.rows, 92);
+    fit(S.cols, S.rows);
+    for (let i = n - 1; i >= 0; i--) { // oldest top-left, today bottom-right
+      const date = new Date(today); date.setDate(today.getDate() - i);
+      const el = makeCell(date, i === 0 ? 'today' : '');
+      grid.appendChild(el); cells.push({ el, date, future: false });
+    }
+    const start = cells[0].date;
+    $('heading').textContent = `${n} days, ${MONTHS[start.getMonth()].slice(0, 3)} ${start.getDate()} to today, ${PLACE.name}`;
+    paint();
+  }
+}
+
+function paint() {
+  const now = getNow();
+  for (const c of cells) paintCell(c.el, c.future ? null : paintDay(c.date, now));
+}
+
+let lastDay = key(new Date());
+let resizeTimer;
+addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(build, 150); });
+const hadCache = loadCachedRecent();
+loadRange().then(() => { if (hadCache) { build(); syncPlaybar(); } });
+Promise.all([loadRange(), loadRecent()])
+  .then(() => {
+    if (hadCache) paint(); else build();
+    syncPlaybar();
+    setInterval(() => {
+      if (key(new Date()) !== lastDay) { lastDay = key(new Date()); loadRecent().then(build).catch(err => console.warn(err)); }
+      else if (clockOverride == null) { paint(); syncPlaybar(); }
+    }, 60000);
+  })
+  .catch(err => { $('error').textContent = `couldn't load weather: ${err.message}`; });
+setInterval(() => loadRecent().then(paint).catch(err => console.warn('hourly refresh failed', err)), 3600000);
+</script>
+</body>
+</html>
