@@ -4,6 +4,7 @@ import { useClock } from '../hooks/useClock'
 import { useClimateRange } from '../hooks/useClimateRange'
 import { useHistory } from '../hooks/useHistory'
 import { CalendarSettingsModal } from './CalendarSettingsModal'
+import { MadeWith } from './MadeWith'
 import { PlaybackBar } from './PlaybackBar'
 import { daysBackGrid, EARLIEST_MONTH, fitCells, monthGrid, type DayCell } from './layout'
 import { paintDay } from './paint'
@@ -65,7 +66,7 @@ export const CalendarView = () => {
   const cols = layout === 'month' ? 7 : Math.min(settings.cols, cells.length)
   const rows = month ? month.rows : Math.ceil(cells.length / cols)
   const reserved = (showTitle ? 40 : 0) + (playback ? 64 : 0)
-  const { cell, gap } = fitCells(viewport.w * 0.92, viewport.h * 0.9 - reserved, cols, rows, month ? 1 : 0)
+  const { cell, gap } = fitCells(viewport.w * 0.92, viewport.h * 0.9 - reserved, cols, rows, month && showDates ? 1 : 0)
 
   // ---- data ----
   // Only the days on screen, and never past the (simulated) present.
@@ -136,7 +137,11 @@ export const CalendarView = () => {
           <div className="h-full w-full" style={{ containerType: 'size' }}>
             <Painting composition={art.composition} palette={art.palette} />
           </div>
+        ) : c.state === 'future' ? (
+          // Not yet happened: a faint tile, a step up from the wall, so the month's shape reads.
+          <div className="h-full w-full border border-white/[0.14] bg-white/[0.035]" />
         ) : (
+          // Past, but no data (still loading or unavailable).
           <div className="h-full w-full border border-white/[0.07]" />
         )}
         {showDates && (
@@ -167,10 +172,13 @@ export const CalendarView = () => {
         {month && showDates && WEEKDAYS.map((d, i) => (
           <div key={`dow-${i}`} className="self-end text-center opacity-60" style={{ fontSize: cell * 0.1 }}>{d}</div>
         ))}
-        {month && !showDates && WEEKDAYS.map((_, i) => <div key={`dow-${i}`} style={{ height: cell * 0.1 }} />)}
         {month && Array.from({ length: month.leadingBlanks }, (_, i) => <div key={`blank-${i}`} />)}
         {cells.map(renderCell)}
       </div>
+
+      <MadeWith
+        className={`fixed bottom-3 right-4 transition-opacity duration-700 ${idle || modalOpen ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
+      />
 
       {history.error && history.days.size === 0 && (
         <p className="fixed bottom-4 left-4 text-xs text-red-300/80">Couldn’t load weather history: {history.error}</p>

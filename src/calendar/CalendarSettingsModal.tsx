@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Segmented } from '../components/Segmented'
 import { CitySearch } from '../components/CitySearch'
+import { MadeWith } from './MadeWith'
 import { EARLIEST_MONTH, MAX_DAYS_BACK } from './layout'
 import { TIMELAPSE_DAYS } from './time'
 import type { CalendarSettings } from './useCalendarSettings'
@@ -135,6 +136,7 @@ export const CalendarSettingsModal = ({ settings, update, shownMonth, currentMon
             : `Each past day plays for 30 minutes, so one real day covers the last ${TIMELAPSE_DAYS} days. It starts ${TIMELAPSE_DAYS} days back at midnight and reaches yesterday by 11:30 PM.`}
           {' '}Months before 2018 have no fog data. ← → change month; Space plays the timeline.
         </p>
+        <MadeWith className="mt-2" />
 
         <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-3">
           <a href="./" className="text-xs text-white/60 hover:text-white">‹ Back to the painting</a>
